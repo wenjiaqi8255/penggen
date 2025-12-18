@@ -1,0 +1,61 @@
+# 小红书直播 AI 助手 (Penggen)
+
+这是一个基于 Python 和 Playwright 的小红书直播间 AI 自动化助手。它能实时监听直播间评论，并通过 AI（智谱 GLM 或 SiliconFlow）生成回复自动发送。
+
+## 核心特性
+
+- **非侵入式**: 使用浏览器自动化技术，无需插件。
+- **实时监听**: 基于 `MutationObserver` 的高效评论抓取。
+- **智能回复**: 支持上下文感知（保留最近 5 条评论作为背景）。
+- **安全可靠**: 内置双重去重机制、频率限制和主播过滤。
+- **易于维护**: 核心选择器外置于配置文件，适配小红书改版。
+
+## 快速开始
+
+### 1. 环境准备
+
+确保已安装 [uv](https://github.com/astral-sh/uv)。
+
+### 2. 安装依赖
+
+```bash
+uv sync
+uv run playwright install chromium
+```
+
+### 3. 配置助手
+
+修改 `config/config.yaml`:
+- `live.url`: 填入你的小红书直播控制台 URL。
+- `ai.api_key`: 填入你的 AI 服务商 API Key。
+- `host.status`: 描述你当前的状态，方便 AI 生成更贴切的回复。
+
+### 4. 启动
+
+```bash
+uv run main.py
+```
+
+1. 程序将自动打开 Chromium 浏览器并跳转到直播页。
+2. **手动登录**小红书。
+3. 登录完成后，回到终端按 **Enter** 键开始运行。
+
+## 项目结构
+
+- `main.py`: 主程序入口，负责整体调度。
+- `src/`: 核心逻辑代码。
+  - `browser_manager.py`: 浏览器控制。
+  - `comment_listener.py`: 评论监听与 JS 注入。
+  - `comment_processor.py`: 评论去重、过滤与上下文管理。
+  - `reply_generator.py`: AI 回复生成。
+  - `message_sender.py`: 自动填充发送回复。
+  - `config_loader.py`: 配置读取。
+- `config/`: 配置文件。
+- `logs/`: 运行日志。
+
+## 注意事项
+
+- **频率限制**: 默认每分钟最多回复 5 次，可在 `config.yaml` 中修改 `max_replies_per_minute`。
+- **降级回复**: 当 AI API 超时或出错时，助手会自动发送预设的温馨提示。
+- **安全**: 助手会自动过滤主播本人的评论，避免循环回复。
+

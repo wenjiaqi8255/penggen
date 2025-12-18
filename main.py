@@ -1,0 +1,168 @@
+import asyncio
+import sys
+import time
+from typing import Set
+from src.config_loader import ConfigLoader
+from src.browser_manager import BrowserManager
+from src.comment_processor import CommentProcessor
+from src.comment_listener import CommentListener
+from src.reply_generator import ReplyGenerator
+from src.message_sender import MessageSender
+from src.logger import setup_logger
+
+class AssistantApp:
+    def __init__(self):
+        self.config = ConfigLoader()
+        self.logger = setup_logger("Main", 
+                                  level=self.config.get('logging.level', 'INFO'),
+                                  file_path=self.config.get('logging.file_path', 'logs/assistant.log'))
+        
+        self.browser_manager = BrowserManager(self.config)
+        self.processor = CommentProcessor(self.config)
+        self.reply_gen = ReplyGenerator(self.config)
+        self.sender = None
+        self.listener = None
+        
+        # Concurrency and deduplication locks
+        self._processing_keys: Set[str] = set()
+        self._seen_lock = asyncio.Lock()
+        
+        self.metrics = {
+            'total_comments': 0,
+            'replies_generated': 0,
+            'replies_sent': 0,
+            'failed_sends': 0,
+            'api_errors': 0,
+            'start_time': time.time()
+        }
+
+    async def _handle_new_comment(self, comment: dict):
+        key = f"{comment['user']}-{comment['content']}"
+        
+        if key in self._processing_keys:
+            return
+            
+        self._processing_keys.add(key)
+        
+        try:
+            self.metrics['total_comments'] += 1
+            
+            async with self._seen_lock:
+                processed_comment = self.processor.process_new_comment(comment)
+                if not processed_comment:
+                    return
+
+            self.logger.info(f"🚀 [bold yellow]AI Request[/bold yellow] for user [blue]{comment['user']}[/blue]: \"{comment['content']}\"", extra={"markup": True})
+            
+            context = self.processor.get_recent_context()
+            start_time = time.time()
+            reply_text = await self.reply_gen.generate_reply(comment, context)
+            duration = time.time() - start_time
+            
+            if reply_text:
+                self.logger.info(f"✨ [bold green]AI Success[/bold green] ({duration:.2f}s): \"{reply_text}\"", extra={"markup": True})
+                self.metrics['replies_generated'] += 1
+                
+                # 4. Record the reply in processor IMMEDIATELY to prevent self-loops
+                self.processor.add_sent_reply(reply_text)
+                
+                success = await self.sender.send(reply_text)
+                if success:
+                    self.metrics['replies_sent'] += 1
+                else:
+                    self.metrics['failed_sends'] += 1
+            else:
+                self.logger.warning(f"❌ [bold red]AI Failed[/bold red] ({duration:.2f}s) - No reply generated", extra={"markup": True})
+                self.metrics['api_errors'] += 1
+                
+        except Exception as e:
+            self.logger.exception(f"Error in _handle_new_comment: {e}")
+        finally:
+            await asyncio.sleep(2.0)
+            self._processing_keys.discard(key)
+
+    async def _report_metrics(self):
+        while True:
+            await asyncio.sleep(300) # Every 5 minutes
+            elapsed = (time.time() - self.metrics['start_time']) / 60
+            self.logger.info(f"\n[统计] 运行时长: {elapsed:.1f} 分钟")
+            self.logger.info(f"  收到评论: {self.metrics['total_comments']} 条")
+            self.logger.info(f"  成功回复: {self.metrics['replies_sent']} 条")
+            self.logger.info(f"  发送失败: {self.metrics['failed_sends']} 次")
+            self.logger.info(f"  API 错误: {self.metrics['api_errors']} 次")
+
+    async def _monitor_and_reinject(self):
+        """
+        Background task to monitor page URL and listener status.
+        Ensures the script stays active even after redirects or reloads.
+        """
+        target_url = self.config.live_url
+        last_url = ""
+        
+        while True:
+            try:
+                if self.browser_manager.page.is_closed():
+                    break
+
+                current_url = self.browser_manager.page.url
+                
+                # Check if we wandered off the target page
+                if "room_id=" in target_url and "room_id=" not in current_url:
+                    if current_url != last_url:
+                        self.logger.warning(f"⚠️ Detected navigation away from live room! Current URL: {current_url}")
+                        self.logger.warning("Please navigate back to the live control page if the assistant stops working.")
+                        last_url = current_url
+                
+                # Check listener status
+                is_active = await self.listener.is_active()
+                if not is_active:
+                    self.logger.debug("Listener not active. Attempting (re)injection...")
+                    success = await self.listener.inject_script()
+                    if success:
+                        self.logger.info("✅ Listener (re)injected successfully.")
+                    else:
+                        self.logger.debug("Injection attempt failed (page might be loading).")
+                
+                await asyncio.sleep(3) # Check every 3 seconds
+            except Exception as e:
+                # Silently handle transient Playwright errors (like during navigation)
+                await asyncio.sleep(2)
+
+    async def run(self):
+        try:
+            # 1. Start browser and wait for login
+            await self.browser_manager.start()
+            
+            # 2. Initialize components
+            self.sender = MessageSender(self.browser_manager.page, self.config)
+            self.listener = CommentListener(self.browser_manager.page, self.config, self.processor)
+            self.listener.set_callback(self._handle_new_comment)
+            
+            # Initial setup
+            await self.listener.setup_bridge()
+            
+            if self.config.get('behavior.test_mode'):
+                self.logger.warning("⚠️ TEST MODE ACTIVE: Host comments will NOT be filtered.")
+
+            self.logger.info("Assistant is now active and watching the page.")
+            
+            # 3. Start background tasks
+            # monitor_and_reinject will handle the initial injection as well
+            await asyncio.gather(
+                self._report_metrics(),
+                self._monitor_and_reinject()
+            )
+            
+        except KeyboardInterrupt:
+            self.logger.info("Shutting down assistant...")
+        except Exception as e:
+            self.logger.exception(f"Fatal error in assistant: {e}")
+        finally:
+            await self.browser_manager.stop()
+
+if __name__ == "__main__":
+    app = AssistantApp()
+    try:
+        asyncio.run(app.run())
+    except KeyboardInterrupt:
+        pass
