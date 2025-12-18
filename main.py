@@ -1,6 +1,7 @@
 import asyncio
 import sys
 import time
+import re
 from typing import Set
 from src.config_loader import ConfigLoader
 from src.browser_manager import BrowserManager
@@ -37,7 +38,37 @@ class AssistantApp:
         }
 
     async def _handle_new_comment(self, comment: dict):
-        key = f"{comment['user']}-{comment['content']}"
+        user = comment.get('user')
+        content = comment.get('content', '').strip()
+        is_host = comment.get('is_host', False)
+        
+        # --- Hot Command Control ---
+        # Match [command] content or 【指令】内容
+        command_match = re.match(r'^[\[【](.+)[\]】]\s*(.*)$', content)
+        if is_host and command_match:
+            cmd = command_match.group(1).lower().strip()
+            args = command_match.group(2).strip()
+            
+            self.logger.info(f"🛠️ [Admin Command] user: {user}, cmd: {cmd}, args: {args}")
+            
+            if cmd in ['status', '状态']:
+                if args:
+                    self.config.update_config('host.status', args)
+                    self.logger.info(f"✅ Host status updated to: {args}")
+                return
+            elif cmd in ['prompt', '提示词', '指令']:
+                self.reply_gen.set_runtime_instruction(args)
+                self.logger.info(f"✅ Runtime prompt instruction updated to: {args or '(Cleared)'}")
+                return
+            elif cmd in ['reset', '重置']:
+                self.config.reset_config()
+                self.reply_gen.set_runtime_instruction("")
+                self.logger.info("✅ All runtime settings reset to defaults.")
+                return
+            # If it looks like a command but isn't recognized, we still treat it as host talk
+            # unless we want to fall through. For safety, let's treat unknown [xxx] as normal.
+
+        key = f"{user}-{content}"
         
         if key in self._processing_keys:
             return

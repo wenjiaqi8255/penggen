@@ -18,6 +18,26 @@ class ConfigLoader:
         
         with open(self.config_path, 'r', encoding='utf-8') as f:
             self.config = yaml.safe_load(f)
+        # Store initial config for reset capability
+        self._initial_config = yaml.safe_load(yaml.dump(self.config))
+
+    def update_config(self, key_path: str, value: Any):
+        """
+        Update configuration in memory.
+        """
+        keys = key_path.split('.')
+        current = self.config
+        for key in keys[:-1]:
+            if key not in current:
+                current[key] = {}
+            current = current[key]
+        current[keys[-1]] = value
+
+    def reset_config(self):
+        """
+        Reset configuration to the state when the app started.
+        """
+        self.config = yaml.safe_load(yaml.dump(self._initial_config))
 
     def get(self, key_path: str, default: Any = None) -> Any:
         """
@@ -44,7 +64,10 @@ class ConfigLoader:
 
     @property
     def ai_config(self) -> Dict[str, Any]:
-        return self.get('ai', {})
+        cfg = self.get('ai', {})
+        if 'api_key' not in cfg or not cfg['api_key']:
+            cfg['api_key'] = os.getenv('AI_API_KEY')
+        return cfg
 
     @property
     def host_info(self) -> Dict[str, Any]:

@@ -20,6 +20,11 @@ class ReplyGenerator:
         self.model = ai_cfg.get('model', 'glm-4-flash')
         self.max_tokens = ai_cfg.get('max_tokens', 100)
         self.temperature = ai_cfg.get('temperature', 0.7)
+        self.runtime_instruction = "" # Additional dynamic instruction
+
+    def set_runtime_instruction(self, instruction: str):
+        """Set additional runtime instruction for the AI."""
+        self.runtime_instruction = instruction.strip()
 
     def _format_recent_comments(self, context: str) -> str:
         if not context:
@@ -30,8 +35,13 @@ class ReplyGenerator:
         host_name = self.config.get('host.name', '主播')
         host_status = self.config.get('host.status', '正在直播')
         
-        prompt = f"""你是小红书直播间的 AI 数字人助手，主播"{host_name}"正在{host_status}。
+        # Build additional instructions section
+        extra_instr = ""
+        if self.runtime_instruction:
+            extra_instr = f"\n额外指令：\n{self.runtime_instruction}\n"
 
+        prompt = f"""你是小红书直播间的 AI 数字人助手，主播"{host_name}"正在{host_status}。
+{extra_instr}
 最近评论：
 {self._format_recent_comments(context_str)}
 
