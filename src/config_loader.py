@@ -1,9 +1,13 @@
 import yaml
 import os
 from typing import Any, Dict
+from dotenv import load_dotenv
 
 class ConfigLoader:
     def __init__(self, config_path: str = "config/config.yaml"):
+        # 1. 加载 .env 文件中的环境变量
+        load_dotenv()
+        
         self.config_path = config_path
         self.config: Dict[str, Any] = {}
         self.load_config()
@@ -17,8 +21,14 @@ class ConfigLoader:
 
     def get(self, key_path: str, default: Any = None) -> Any:
         """
-        Get a value from the config using a dot-separated path (e.g., 'ai.model').
+        优先从环境变量获取敏感信息，否则从 YAML 配置中获取
         """
+        # 2. 为特定的敏感配置增加环境变量覆盖逻辑
+        if key_path == 'ai.api_key':
+            env_val = os.getenv('AI_API_KEY')
+            if env_val:
+                return env_val
+        
         keys = key_path.split('.')
         value = self.config
         try:

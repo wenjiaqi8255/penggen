@@ -1,0 +1,40 @@
+# 直播间配置
+live:
+  url: "https://ark.xiaohongshu.com/live_center_control?room_id=你的直播间ID"
+  
+# AI 配置 (支持所有 OpenAI 兼容接口)
+ai:
+  # SiliconFlow: https://api.siliconflow.com/v1
+  # Zhipu AI: https://open.bigmodel.cn/api/paas/v4/
+  base_url: "https://api.siliconflow.com/v1" 
+  model: "deepseek-ai/DeepSeek-V3"
+  max_tokens: 100
+  temperature: 0.7
+
+# 主播信息 (用于 Prompt 生成)
+host:
+  name: "AI 助手"
+  status: "正在直播中"
+
+# 行为控制
+behavior:
+  test_mode: false              # 测试模式：开启后不会过滤主播自己的评论
+  max_recent_comments: 5        # 保留最近几条作为上下文
+  max_replies_per_minute: 5     # 每分钟最多回复次数
+  reply_delay: 1.5              # 发送后等待时间（秒）
+  ignore_host_comments: true    # 忽略主播自己的评论
+
+# 去重与过滤控制
+deduplication:
+  window_seconds: 300           # 5 分钟内相同内容视为重复
+  processing_timeout: 5         # 正在处理中的 Key 的锁定时间
+
+filtering:
+  ignore_self_replies: true     # 过滤助手自己发出的回复，防止循环
+
+# 日志配置
+logging:
+  level: "INFO"
+  save_to_file: true
+  file_path: "logs/assistant.log"
+

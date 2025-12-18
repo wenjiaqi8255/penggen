@@ -11,14 +11,8 @@ class ReplyGenerator:
                                   file_path=config.get('logging.file_path', 'logs/assistant.log'))
         
         ai_cfg = config.ai_config
-        provider = ai_cfg.get('provider', 'zhipu')
+        base_url = ai_cfg.get('base_url', 'https://open.bigmodel.cn/api/paas/v4/')
         
-        if provider == 'siliconflow':
-            base_url = "https://api.siliconflow.com/v1"
-        else:
-            # Default to Zhipu
-            base_url = "https://open.bigmodel.cn/api/paas/v4/"
-            
         self.client = AsyncOpenAI(
             api_key=ai_cfg.get('api_key'),
             base_url=base_url

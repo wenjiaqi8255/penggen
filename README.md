@@ -25,10 +25,18 @@ uv run playwright install chromium
 
 ### 3. 配置助手
 
-修改 `config/config.yaml`:
-- `live.url`: 填入你的小红书直播控制台 URL。
-- `ai.api_key`: 填入你的 AI 服务商 API Key。
-- `host.status`: 描述你当前的状态，方便 AI 生成更贴切的回复。
+1. **环境变量**:
+   在项目根目录创建 `.env` 文件，填入你的 API Key：
+   ```bash
+   AI_API_KEY=your_api_key_here
+   ```
+
+2. **核心配置**:
+   修改 `config/config.yaml`:
+   - `live.url`: 填入你的小红书直播控制台 URL（包含 `room_id`）。
+   - `ai.base_url`: AI 服务商的 API 地址（如 SiliconFlow 为 `https://api.siliconflow.com/v1`）。
+   - `ai.model`: 使用的模型名称。
+   - `host.name` 和 `host.status`: 描述主播身份和当前状态，帮助 AI 生成个性化回复。
 
 ### 4. 启动
 
@@ -37,8 +45,23 @@ uv run main.py
 ```
 
 1. 程序将自动打开 Chromium 浏览器并跳转到直播页。
-2. **手动登录**小红书。
-3. 登录完成后，回到终端按 **Enter** 键开始运行。
+2. **手动登录**小红书（如果尚未登录）。
+3. 程序会自动检测登录状态并开始实时监听。
+
+## 配置详解
+
+### 供应商配置 (AI Vendor)
+
+本项目支持任何兼容 OpenAI 接口规范的 API。你可以根据需要自由切换供应商：
+
+- **SiliconFlow (推荐)**: 
+  - `base_url`: `https://api.siliconflow.com/v1`
+  - `model`: 推荐使用 `deepseek-ai/DeepSeek-V3` 或类似。
+- **智谱 AI**:
+  - `base_url`: `https://open.bigmodel.cn/api/paas/v4/`
+  - `model`: `glm-4-flash`
+
+如果你有自己的 API 代理或私有化部署的模型，只需修改 `base_url` 即可。
 
 ## 项目结构
 
