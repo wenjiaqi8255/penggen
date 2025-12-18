@@ -1,4 +1,4 @@
-# 小红书直播 AI 助手 (Penggen)
+# 小红书直播 AI 助手 —— 捧哏Penggen
 
 这是一个基于 Python 和 Playwright 的小红书直播间 AI 自动化助手。它能实时监听直播间评论，并通过 AI（智谱 GLM 或 SiliconFlow）生成回复自动发送。
 
