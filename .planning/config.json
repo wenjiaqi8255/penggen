@@ -1,0 +1,9 @@
+{
+  "project_name": "penggen",
+  "mode": "research-first",
+  "target_audience": "public-oss",
+  "goals": ["stabilize", "features", "refactor"],
+  "research_completed": false,
+  "requirements_approved": false,
+  "roadmap_approved": false
+}
