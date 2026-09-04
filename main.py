@@ -9,6 +9,7 @@ from src.comment_processor import CommentProcessor
 from src.comment_listener import CommentListener
 from src.reply_generator import ReplyGenerator
 from src.message_sender import MessageSender
+from src.store import Store
 from src.logger import setup_logger
 
 class AssistantApp:
@@ -23,6 +24,9 @@ class AssistantApp:
         self.reply_gen = ReplyGenerator(self.config)
         self.sender = None
         self.listener = None
+
+        self.store = Store(self.config.get('storage.db_path', 'data/penggen.db'))
+        self.session_id = None  # run() 时创建
         
         # Concurrency and deduplication locks
         self._processing_keys: Set[str] = set()
@@ -41,6 +45,8 @@ class AssistantApp:
         user = comment.get('user')
         content = comment.get('content', '').strip()
         is_host = comment.get('is_host', False)
+
+        self.store.record_comment(self.session_id, user, content, is_host, time.time())
         
         # --- Hot Command Control ---
         # Match [command] content or 【指令】内容
@@ -163,6 +169,9 @@ class AssistantApp:
         try:
             # 1. Start browser and wait for login
             await self.browser_manager.start()
+
+            self.session_id = self.store.start_session()
+            self.logger.info(f"🗂️ Session #{self.session_id} started.")
             
             # 2. Initialize components
             self.sender = MessageSender(self.browser_manager.page, self.config)
@@ -189,7 +198,10 @@ class AssistantApp:
         except Exception as e:
             self.logger.exception(f"Fatal error in assistant: {e}")
         finally:
+            if self.session_id is not None:
+                self.store.end_session(self.session_id)
             await self.browser_manager.stop()
+            self.store.close()
 
 if __name__ == "__main__":
     app = AssistantApp()
