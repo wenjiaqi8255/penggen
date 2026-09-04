@@ -2,6 +2,14 @@
 live:
   url: "https://ark.xiaohongshu.com/live_center_control?room_id=你的直播间ID"
   
+# 浏览器接入方式
+browser:
+  mode: "persistent"       # attach(连常驻Chrome,配合launch.py) | persistent(自带profile) | own(旧行为)
+  cdp_port: 9222
+  chrome_profile: "~/.penggen/chrome-profile"
+  login_check_selector: "" # 控制台已登录标识元素；真实开播时用 DevTools 找到后填入
+  login_prompt: ""         # 登录提示文案；留空用默认（TikTok 接入时改配置不改代码）
+
 # AI 配置 (支持所有 OpenAI 兼容接口)
 ai:
   # SiliconFlow: https://api.siliconflow.com/v1
@@ -31,6 +39,16 @@ deduplication:
 
 filtering:
   ignore_self_replies: true     # 过滤助手自己发出的回复，防止循环
+
+# 选择器（可维护）
+selectors:
+  comments_container: ".comments"
+  comment_item: ".comment-list-item"
+  host_tag: ".live-tag"
+  user_span: 'span[style*="rgba(0, 0, 0, 0.45)"]'
+  content_span: 'span[style*="rgba(0, 0, 0, 0.85)"]'
+  textarea: "textarea.d-text"
+  send_button: 'button.d-button:has-text("发送")'
 
 # 日志配置
 logging:
