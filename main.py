@@ -10,6 +10,7 @@ from src.comment_listener import CommentListener
 from src.reply_generator import ReplyGenerator
 from src.message_sender import MessageSender
 from src.store import Store
+from src.aggregator import QuestionAggregator
 from src.logger import setup_logger
 
 class AssistantApp:
@@ -41,13 +42,25 @@ class AssistantApp:
             'start_time': time.time()
         }
 
+        self.aggregator = QuestionAggregator(
+            window_seconds=self.config.get('overlay.window_seconds', 300),
+            hot_threshold=self.config.get('tts.hot_threshold', 2),
+        )
+        self.tts = None  # Task 9 填充
+
     async def _handle_new_comment(self, comment: dict):
         user = comment.get('user')
         content = comment.get('content', '').strip()
         is_host = comment.get('is_host', False)
 
         self.store.record_comment(self.session_id, user, content, is_host, time.time())
-        
+
+        presence = self.store.note_viewer_presence(user, self.session_id, time.time())
+        if presence and self.tts:
+            tpl = self.config.get('tts.templates.returning',
+                                  '老朋友来了，{user} 已经来过 {n} 次啦')
+            self.tts.speak(tpl.format(user=user, n=presence['prior_sessions'] + 1))
+
         # --- Hot Command Control ---
         # Match [command] content or 【指令】内容
         command_match = re.match(r'^[\[【](.+)[\]】]\s*(.*)$', content)
@@ -88,6 +101,12 @@ class AssistantApp:
                 processed_comment = self.processor.process_new_comment(comment)
                 if not processed_comment:
                     return
+
+            hot = self.aggregator.add(comment['user'], comment['content'])
+            if hot and self.tts:
+                tpl = self.config.get('tts.templates.hot',
+                                      '已经有 {count} 个人在问：{text}')
+                self.tts.speak(tpl.format(count=hot['count'], text=hot['text'][:20]))
 
             self.logger.info(f"🚀 [bold yellow]AI Request[/bold yellow] for user [blue]{comment['user']}[/blue]: \"{comment['content']}\"", extra={"markup": True})
             
