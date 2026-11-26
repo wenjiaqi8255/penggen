@@ -14,7 +14,9 @@ class MessageSender:
         
         self.max_per_minute = config.get('behavior.max_replies_per_minute', 5)
         self.reply_delay = config.get('behavior.reply_delay', 1.5)
-        self.send_mode = config.get('behavior.send_mode', 'auto')
+        # tiktok 平台默认 suggest（填入即停）；显式配置 behavior.send_mode 优先
+        default_send_mode = 'suggest' if config.platform == 'tiktok' else 'auto'
+        self.send_mode = config.get('behavior.send_mode', default_send_mode)
         self.reply_timestamps = []
         self.consecutive_failures = 0
 

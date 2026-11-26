@@ -62,3 +62,17 @@ def test_auto_mode_unchanged(monkeypatch):
     # auto 模式在 tiktok 平台文件下无 textarea 选择器 → 诚实失败而非误发
     ok = asyncio.run(sender.send("x"))
     assert ok is False
+
+
+def test_send_mode_default_by_platform(monkeypatch):
+    """未显式配置 send_mode：tiktok 平台默认 suggest；其余默认 auto。"""
+    cfg_tiktok = ConfigLoader.__new__(ConfigLoader)
+    cfg_tiktok.config = {"platform": "tiktok",
+                         "behavior": {"max_replies_per_minute": 5}}
+    cfg_tiktok._initial_config = {}
+    assert MessageSender(FakePage(), cfg_tiktok).send_mode == "suggest"
+
+    cfg_xhs = ConfigLoader.__new__(ConfigLoader)
+    cfg_xhs.config = {"behavior": {"max_replies_per_minute": 5}}
+    cfg_xhs._initial_config = {}
+    assert MessageSender(FakePage(), cfg_xhs).send_mode == "auto"
