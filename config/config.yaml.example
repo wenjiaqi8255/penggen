@@ -7,7 +7,7 @@ browser:
   mode: "persistent"       # attach(连常驻Chrome,配合launch.py) | persistent(自带profile) | own(旧行为)
   cdp_port: 9222
   chrome_profile: "~/.penggen/chrome-profile"
-  login_check_selector: "" # 控制台已登录标识元素；真实开播时用 DevTools 找到后填入
+  login_check_selector: '[class*="avatar" i]' # 控制台已登录标识（surface 实测发现，命中头像元素）
   login_prompt: ""         # 登录提示文案；留空用默认（TikTok 接入时改配置不改代码）
 
 # AI 配置（统一 AI 网关，OpenAI 协议）
