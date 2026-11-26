@@ -40,14 +40,21 @@ class ReplyGenerator:
         if self.runtime_instruction:
             extra_instr = f"\n额外指令：\n{self.runtime_instruction}\n"
 
-        prompt = f"""你是小红书直播间的 AI 数字人助手，主播"{host_name}"正在{host_status}。
+        persona = self.config.get(
+            'ai.persona_template',
+            '你是{platform}直播间的 AI 数字人助手，主播"{host_name}"正在{host_status}。'
+        ).format(platform=self.config.get('platform', '小红书'),
+                 host_name=host_name, host_status=host_status)
+        max_chars = int(self.config.get('ai.max_reply_chars', 30))
+
+        prompt = f"""{persona}
 {extra_instr}
 最近评论：
 {self._format_recent_comments(context_str)}
 
 当前观众 {comment['user']} 说：{comment['content']}
 
-请生成一个友好、简短的回复（不超过30字），保持直播间活跃氛围。
+请生成一个友好、简短的回复（不超过{max_chars}字），保持直播间活跃氛围。
 
 要求：
 - 语气轻松、友好

@@ -12,6 +12,7 @@ from src.message_sender import MessageSender
 from src.store import Store
 from src.aggregator import QuestionAggregator
 from src.overlay_server import OverlayServer
+from src.tts_service import TTSService
 from src.logger import setup_logger
 
 class AssistantApp:
@@ -111,7 +112,10 @@ class AssistantApp:
                 self.tts.speak(tpl.format(count=hot['count'], text=hot['text'][:20]))
 
             self.logger.info(f"🚀 [bold yellow]AI Request[/bold yellow] for user [blue]{comment['user']}[/blue]: \"{comment['content']}\"", extra={"markup": True})
-            
+
+            if self.config.get('tts.mode', 'hot') == 'all' and self.tts:
+                self.tts.speak(f"{comment['user']}说：{comment['content'][:30]}")
+
             context = self.processor.get_recent_context()
             start_time = time.time()
             reply_text = await self.reply_gen.generate_reply(comment, context)
@@ -222,6 +226,11 @@ class AssistantApp:
                 port = self.config.get('overlay.port', 8787)
                 self.logger.info(f"🖥️ Overlay: http://127.0.0.1:{port}/overlay?max=5")
 
+            if self.config.get('tts.enabled', False):
+                self.tts = TTSService(self.config.get('tts', {}))
+                await self.tts.start()
+                self.logger.info("🔊 TTS enabled.")
+
             # 3. Start background tasks
             # monitor_and_reinject will handle the initial injection as well
             await asyncio.gather(
@@ -239,6 +248,8 @@ class AssistantApp:
             await self.browser_manager.stop()
             if self.overlay:
                 await self.overlay.stop()
+            if self.tts:
+                await self.tts.stop()
             self.store.close()
 
 if __name__ == "__main__":

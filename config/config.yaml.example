@@ -65,3 +65,17 @@ overlay:
   window_seconds: 300
   template_path: "web/overlay.html"
 
+# 平台标识（TikTok 前置：persona/选择器文件都按它路由）
+platform: "xiaohongshu"
+
+# TTS 朗读
+tts:
+  enabled: true
+  mode: "hot"            # hot(只读热点/老朋友) | all(逐条读)；关闭用 enabled: false
+  voice: "zh-CN-XiaoxiaoNeural"
+  hot_threshold: 2       # 同类问题达到几条算热点
+  min_interval: 20       # 两次朗读最小间隔（秒）
+  templates:             # 播报文案外置：TikTok 多语言时改配置不改代码
+    hot: "已经有 {count} 个人在问：{text}"
+    returning: "老朋友来了，{user} 已经来过 {n} 次啦"
+
