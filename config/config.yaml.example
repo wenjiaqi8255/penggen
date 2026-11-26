@@ -79,3 +79,9 @@ tts:
     hot: "已经有 {count} 个人在问：{text}"
     returning: "老朋友来了，{user} 已经来过 {n} 次啦"
 
+# 一键开播
+launcher:
+  obs: true
+  obs_app_name: "OBS"          # macOS「应用程序」里的名字
+  music_command: 'open -a Music'  # 换成你的歌单，如 'open "music.m3u"'
+
