@@ -315,6 +315,130 @@ iPhone（TikTok App 开播：摄像头+麦克风+推流）
 
 竞争逻辑：ZIG/Streamsync 做的是"直播中的 AI 应答"（单点、炫）；没人在做"直播这场工作的全部摩擦"（胶水、烦）。烦的活大公司不爱做——个人开发者的缝在这里。且作者本人就是日活用户，dogfooding 提供产品判断和真实内容素材。
 
+## 六、补充调研（第五轮，2026-11-26）：技术通道升级与市场修正
+
+> 距第四轮 3 个月。本轮两路核实：① 技术通道（TikTokLive/签名服务/DOM/风控）现状；② 官方 API、政策、竞品、市场的 8-11 月变化。调研方法限制：搜索配额中途耗尽，Reddit 论坛扫描未做成，Seller Center 登录墙后功能细节未直接核验（经搜索引擎索引间接确认），已在对应条目标注。
+
+### 6.1 技术通道：三个实质变化
+
+**① 发评论有了库级 API（本轮最大变化）**
+
+TikTokLive 7.0（2026-08-18 发布，9-10 修复至 7.0.1）新增原生 `client.send_room_chat()`：库内直接发直播评论，不再必须 Playwright 模拟填框点按钮。条件：主播账号的 `sessionid` + `tt-target-idc` 两个 cookie；发送链路经 Euler 的 chat endpoint，需购 "Premium Webcast Routes" 附加包（$50/月）。读公开直播仍免登录。
+
+→ 对捧哏的意义：发送从"DOM 模拟点击"变成"官方网页同款接口的库封装"。仍是未公开接口，风控定性不变，但稳定性高于模拟点击，失败模式可捕获。
+
+**② 读公屏的 DOM 选择器有现成清单（可直接抄）**
+
+social_stream 的 `sources/tiktok.js`（4541 行，2026-11 仍在更新）是当前最完整的公开 TikTok DOM 选择器来源：
+
+| 元素 | 选择器 |
+|---|---|
+| 聊天容器 | `[data-e2e="live-chat-container"]`、`[data-e2e="chat-room"]` |
+| 聊天项 | `[data-e2e="chat-message"]` |
+| 用户名 | `[data-e2e="message-owner-name"]` |
+| 正文 | `[class*='-DivComment']` 等多套回退 |
+| 输入框 | `[data-e2e="live-chat-input-container"]` |
+| 礼物 | `[class*='DivTopGiverContainer']`、`[class*='SpanGiftCount']` |
+
+2026 年 TikTok 聊天列表迁移过一次组件库（出现 `live-shared-ui-*` 新类名），`data-e2e` 锚点未变。social_stream 的做法是多套回退选择器 + 每分钟健康检查重连，与捧哏已有的"选择器外置 + `is_active` 重注入"机制同构，可直接落配置。
+
+→ **修正第三轮一处错误**：BuzzChat 仓库里没有 TikTok 抓取代码（平台列表只有 Whatnot/YouTube/eBay/Twitch/Kick；仓库 2026-09-29 归档，Chrome 商店从未上架）。第三轮引用的 BuzzChat TikTok 自动回复案例不成立，不可作为 TikTok DOM 参考。
+
+**③ Euler Stream 单点断供真实发生（双通道从可选变必需）**
+
+2026-09-09 起 Sign API 全量返回 ws-fallback 桩地址、所有 WebSocket 连接失败，9-10 修复（TikTokLive issue #377/#378）。8 月报告列的"第三方签名服务断供风险"从假设变成发生过一次的事实——读通道必须有 DOM 备份，不能单挂 WebSocket。
+
+Euler 现行价格（eulerstream.com/pricing，2026-11 查）：免费档 1500 请求/天、100 直播间/天、25 并发 WebSocket、10 次 CAPTCHA 协助/天；付费 $50/月（1 万请求/天）至 $250/月（20 万/天）；发评论的 Premium Webcast Routes 另加 $50/月。单直播间常态连接的请求粒度需实测，免费档是否够用不能只按评论条数折算。
+
+### 6.2 政策精确化：「自动回复」三个字要拆开说
+
+8 月报告说"自动发送属于灰色地带"。11 月的执法证据支持更精确的分层：
+
+| 行为 | 定性 | 依据 |
+|---|---|---|
+| AI 生成、以主播身份发**文字**评论回问答 | 未见禁止条款；未查到封店案例 | 2026 下半年执法集中在下两行 |
+| **AI 语音**讲解（合成语音/预录音频占屏 >50%） | 明令禁止 | 美区 2026-05-23 新规，06-22 生效 |
+| **无人直播/录播** | 明令禁止，8 月起执法收紧 | 9 月三级风险模型：Tier 2 违规 90 天内 3 次升级审查可永久封店 |
+| Beauty/Health 短视频 AI 展示产品效果 | 2026-10-19 起禁止 | 平台新规 |
+
+新变量：**TikTok 官方在美区内测 AI 直播**（2026-11 报道，邀请制），含"AI 自动抓取商品信息实时回复评论区提问"模式，准入：美妆时尚类目 + 商家等级 T4+ + 稳定真人直播团队；AI 无人直播模式要求 T3+、近 90 天开播、累计 GMV 超 $500。解读：官方把"AI 回公屏问题"当正当功能在做（方向被平台背书），但门槛把中小卖家挡在外面——第三方工具的目标人群不变。
+
+### 6.3 市场修正与竞品变化
+
+- **直播占美区 GMV 比重下滑**：14%（2025）→ 8.2%（2026 H1），货架占 51.4%。大盘仍高增：Momentum Works 预测 2026 全年 $112B-124B，美国 $20B+，但增量主要在货架与拍卖直播。→ 产品叙事应绑定"拍卖直播 + 高互动场次"，不能讲"直播大盘涨所以工具涨"。
+- **竞品格局 3 个月后更空**：BuzzChat 归档（0 star）；ZIG 更新止于 2026-05-12，定价 Free/$20/$50 不变；Opsique 官网公开但订阅未开卖（"No plans available right now"）；Streamsync 已上线收费（$39/$89/$249）但仍无用户证据。8 月"卖货问答层没有头部"的判断仍成立，窗口在扩大。
+- **拍卖直播是新场景**：ZIG、TikOps 已跟进拍卖 overlay。拍卖节奏快、问题密度高（出价/成色/尺码），AI 助播匹配度比泛直播高。
+- **相邻赛道有动静但不同形态**：Veonib AI 数字人（宣称 LLM 回复评论 <2s）、全能播、群控脚本——都偏代播/数字人，不是"辅助真人主播"。捧哏定位未被人占。
+
+### 6.4 基于当前代码的适配路线（2026-11 更新）
+
+8 月 §2.3 MVP 方案对照当前代码进度（browser 三模式、store/sqlite、pytest 已落地；workbench 的 aggregator/overlay/tts/driver 尚未落地）：
+
+**第一批：浏览器方案直改（约 2-3 人天，不动架构）**
+
+1. `config.yaml` 加 `platform: xiaohongshu | tiktok`；TikTok 选择器直接抄 §6.1② 清单（`data-e2e` 锚点优先，`live-shared-ui-*` 类名做回退）；`browser.login_prompt` 已留覆盖口，配 TikTok 文案即可。
+2. `main.py` 的 `"room_id="` 离开直播间判断改成配置驱动（如 `live.leave_check_keyword`），一处小改。
+3. `reply_generator.py` prompt 平台化：去掉写死的"小红书直播间"，改从配置读；回复字数上限从硬编码 30 字改配置（英文回复 30 tokens 不够，`max_tokens` 相应上调）；两条中文降级回复按平台配置。
+4. 目标页面二选一：`tiktok.com/@handle/live`（观众视角，通用）或 Seller Center LIVE Manager（`seller-us.tiktok.com/live`，仅 Shop 卖家，有场控发评权限）。
+5. 必做：开一次真实 TikTok 直播抓 DOM 验证选择器（小红书选择器当年也是实测来的；social_stream 的清单是 2026-11 活代码，可信度高但 TikTok DOM 会变）。
+
+**第二批：TikTokLive 双通道（约 1-2 周）**
+
+- 读：TikTokLive WebSocket 为主通道（免登录、结构化事件 chat/gift/like/进场、不吃账号登录态风控），现有浏览器 MutationObserver 降级为备份通道（9-09 断供的教训）。
+- 发：`send_room_chat()`（Euler 附加包 $50/月）与浏览器填框两条路都保留、配置切换；默认仍是 suggest 模式（AI 填好、人点发送）。
+- 落点：workbench 计划预留的 `CommentDriver` Protocol——TikTokLive 读通道实现为第三驱动，浏览器驱动保留。
+
+**不做的（维持 8 月判断，政策证据反而更硬了）**
+
+- 不碰 AI 语音直播、无人直播（执法红区，且偏离"辅助真人主播"定位）。
+- 不做小号刷互动。
+
+### 6.5 第五轮结论
+
+1. 8 月核心判断全部经受住 3 个月检验：需求真实、读易发难、建议模式是正确形态、中文跨境卖家是差异位。
+2. 三个变化全部对捧哏有利：发送有了库级 API、选择器有现成清单、竞品更空、官方 AI 直播内测背书了方向。
+3. 新增两个必答项：直播 GMV 占比下滑 → 叙事绑定拍卖/高互动场景；Euler 断供 → 双通道是必需不是可选。
+4. MVP 成本比 8 月估计更低（选择器不用从零摸），浏览器版 2-3 人天；建议 workbench 计划收尾后启动，避免两条改造线打架。
+
+
+
+### 6.6 同日补扫（2026-11-26 下午）：Reddit 卖家信号与官方文档一手核实
+
+> 第五轮正文有两处标注"未核验/单源"：① partner.tiktokshop.com 8-11 月 release notes；② Reddit 社区信号。当日内置搜索/抓取工具配额耗尽（2026-11-27 09:29 重置），本轮全部经免费公开通道补扫完成。方法与限制如下，结论按证据强度标注。
+
+**方法**：
+- Reddit：Arctic Shift 公开镜像 API（arctic-shift.photon-reddit.com）按时间游标翻页拉取 r/TikTokshop 2026-08-01 → 11-26 全部帖子共 2,333 条，本地正则过滤（AI/自动化/拍卖/封号/竞品名等）得相关帖 189 条，人工复核高热帖。
+- 官方文档：从 partner.tiktokshop.com 文档前端 bundle 提取内容 API（`/api/v1/document/tree`），取得全站 265 个文档节点的真实 `update_time`，筛选 8 月后更新项。
+- 库版本：PyPI JSON API（pypi.org/pypi/TikTokLive/json）。
+- 存档检索：Wayback Machine CDX API（newsroom.tiktok.com、seller-us.tiktok.com、partner.tiktokshop.com 8-11 月快照枚举）。
+- **覆盖限制**：Arctic Shift 对 r/TikTokLive（收录止于 2021-06）与 r/Tiktokhelp（止于 2025-09）滞后，主播侧/用户侧社区信号本轮缺失，仅有卖侧。Exa 等付费搜索未配置 key，未使用。
+
+**发现 1：官方 API 8-11 月直播相关零更新（一手数据，强证据）**
+文档树 265 节点中 50 个在窗口内更新，全部是物流（Ship Package 系列）、促销（Promotion 系列）、商品类目（Get Categories 等）端点；LIVE 相关、Customer Service 相关无一变动。不止"没有新的读评论 API"，连既有端点都没动。第五轮 §6.2 的"Customer Service API 仍是 202309 版"由间接核实升级为一手核实。
+
+**发现 2：拍卖直播是 r/TikTokshop 的绝对主线（社区一手信号，强证据）**
+189 帖中拍卖相关占比最高，四个子主题反复出现：
+- **拍卖权限说丢就丢**：违规即移除拍卖功能且恢复极难（11-16 "Live Auction feature gone"、11-11 "Live Auction Removed"、09-01 "Suspension of temporary auction"、11-01 新账号被禁拍卖）；
+- **Whatnot 卖家迁移入场**（09-21 "successful seller on whatnot trying to leave to come here"、11-12），新人"注册就为拍卖功能"（10-21）；
+- **10 月起多个拍卖主播报告流量/销量大幅下滑**（11-14 "huge drop in viewers/sales since around October"、11-12 "ALL TRAFFIC has stopped"）；
+- **拍卖履约痛点**：合并订单 20 单/运单上限、运单创建费、发货延期规则（09-27、10-29、11-10）。
+→ 强化 §6.3"绑定拍卖直播"的判断，且价值点更聚焦：拍卖场景公屏信息密度最高（出价确认、成色提问、拼单），正是 AI 助播的目标场景。
+
+**发现 3：误判封号是卖家的第一恐惧（建议模式从"合规选择"升级为"市场准入条件"）**
+高频误判封店/封权限帖贯穿全窗口：counterfeit 误判（08-02、10-12）、"Risky Behavior" 误判（09-21）、0 销量新店被封（11-18、11-02）、关联封号（08-11、10-17）、申诉自动驳回成常态。10-03 有帖称平台开始给流失卖家发挽留邮件（"realized they're losing sellers?"）。
+→ 卖家主账号被封 = 生计问题，且他们普遍经历或目睹过误判。任何挂账号的自动化行为在目标客群眼里默认是风险源。建议模式（AI 填好、人点发送）不再是可选项——没有这个设计，产品进不了这个市场。§2.3/§6.4 的 send_mode 默认值维持 suggest，营销文案应把"不替账号做动作"放在功能清单第一条。
+
+**发现 4：平台自带 AI 支持体验差（双刃证据，中等强度）**
+多帖抱怨工单无人回、客户经理失联、AI 客服循环答非所问（10-13 等）。一方面，卖家对"AI 替账号做事"警惕更高；另一方面，平台短期内不会把"直播公屏 AI 问答"做好，第三方窗口仍在。
+
+**发现 5：卖货问答工具在卖家社区零渗透（空白再证实）**
+189 帖相关样本中，无一条讨论 ZIG/Streamsync/TikFinity 或任何直播问答工具的使用体验，也无第三方自动化工具被封号的执法案例帖（与 §6.2"未见文字自动回复执法案例"互证）。竞品格局结论不变：没有头部，暂无反例。
+
+**发现 6：勘误与置信度更新**
+- **PyPI 一手核实**：TikTokLive 7.0.0 上架 2026-08-18、7.0.1 上架 2026-09-10，依赖含 `EulerApiSdk==0.1.0`——§6.1① 全部数字确认。
+- **Newsroom 无 AI 直播公告**：Wayback CDX 枚举 newsroom.tiktok.com 8-11 月快照，无相关发布；命中的 "Enhancing the LIVE community experience" 为 2022 年旧文重归档。§6.2 的"官方 AI 直播内测"仍为单一中文转述信源（锦品出海/搜狐），**置信度下调标注：单源待证**。
+- **Seller Center LIVE Manager**：Wayback 中 seller-us.tiktok.com 8-11 月快照全部是登录重定向页，控制台功能细节外部通道到头，维持"首次登录实测"安排（与选择器实测同一动作完成）。
+
 ## 附：主要信息来源
 
 - 市场：Momentum Works《TikTok Shop US 2025》及 2025 全年报告（thelowdown.momentum.asia / momentum.asia）；Technode Global；ContentGrip
@@ -323,3 +447,5 @@ iPhone（TikTok App 开播：摄像头+麦克风+推流）
 - 政策：TikTok Shop 政策中心《Artificial Engagement, Spam, and Other Inauthentic Engagement Practices》（seller-ph.tiktok.com/university essay 1489970716739329，2025-09 版）；support.tiktok.com《Moderating on TikTok LIVE》
 - 第二轮补充：ZIG Chrome Web Store 页（bgggkeiklnbjnneomihlbkjbjaihcajj）；github.com/JakeLiuMe/BuzzChat（含源码结构）；opsique.com；live-success.beehiiv.com（TikFinity 社区评测）；bemomentiq.com / tokoflow.polsia.app / feedguardians.com（行业博客）；reddit r/TikTokshop、r/Startup_Ideas；businessinsider.com（平台违规误判报道）
 - 第三轮补充：TikFinity 移动端真实评论（mwm.ai 聚合 190 条抽样 + App Store/Google Play 页）；socialstream.ninja 文档（TikTok 连接模式/回复支持）；bettertok.app、tiktory.com、tikops.io（TikFinity 替代品对比页）；ttwise.live（TikTok 直播延迟分析）；socialecho.net（折叠收纳箱漏答案例）；syntopia.ai（Assistant Host 角色定义）
+- 第五轮补充（2026-11）：PyPI TikTokLive 7.0.1 + github.com/isaackogan/TikTokLive（v7.0 release、issue #377/#378、docs/guides/send-chat.md、docs/configuration/authentication.md）；eulerstream.com/pricing；github.com/steveseguin/social_stream（sources/tiktok.js、docs/agents/08-platform-sources/tiktok.md）；github.com/JakeLiuMe/BuzzChat（2026-09-29 归档，证实无 TikTok 代码）；github.com/zerodytrash/TikTok-Chat-Reader；seller-us.tiktok.com/live（302 验证）；tiktok.com/studio/download；partner.tiktokshop.com（LIVE 分析端点 202508/202510、Customer Service API overview——JS 渲染页经搜索索引间接核实，8-11 月 release notes 全文未验）；getzig.live、streamsync.dev、opsique.com、bettertok.app、tikops.io；thelowdown.momentum.asia（2026-08 H1 报告）、emarketer.com、zhikuai.com；sohu.com 锦品出海（官方 AI 直播内测报道）；kaldon.io、auditsocials.com、pymnts.com、chatarmin.com、aliteq.com（2026 政策时间线）
+- 第五轮补扫（2026-11-26 同日，§6.6）：arctic-shift.photon-reddit.com/api（r/TikTokshop 2026-08-01→11-26 全量 2,333 帖）；partner.tiktokshop.com/api/v1/document/tree（文档树 265 节点 update_time，一手核实 API 更新）；pypi.org/pypi/TikTokLive/json（版本时间线一手核实）；web.archive.org/cdx（newsroom.tiktok.com、seller-us.tiktok.com、partner.tiktokshop.com 快照枚举）；扫描脚本与摘要存 /tmp/penggen_reddit/（scan.py、digest.md、posts.jsonl，会话临时目录）
