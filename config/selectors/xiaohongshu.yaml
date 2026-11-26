@@ -1,0 +1,9 @@
+# 小红书选择器（从 config.yaml 的 selectors 段平移而来；内联段保留作回退）
+# 文件名 = config.yaml 的 platform 键；TikTok 接入时新增 config/selectors/tiktok.yaml
+comments_container: ".comments"
+comment_item: ".comment-list-item"
+host_tag: ".live-tag"
+user_span: 'span[style*="rgba(0, 0, 0, 0.45)"]'
+content_span: 'span[style*="rgba(0, 0, 0, 0.85)"]'
+textarea: "textarea.d-text"
+send_button: 'button.d-button:has-text("发送")'

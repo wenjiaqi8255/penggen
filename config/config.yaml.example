@@ -41,7 +41,7 @@ deduplication:
 filtering:
   ignore_self_replies: true     # 过滤助手自己发出的回复，防止循环
 
-# 选择器（可维护）
+# 选择器（可维护；已按平台拆分到 config/selectors/{platform}.yaml，此内联段仅作未拆文件时的回退）
 selectors:
   comments_container: ".comments"
   comment_item: ".comment-list-item"
@@ -50,12 +50,17 @@ selectors:
   content_span: 'span[style*="rgba(0, 0, 0, 0.85)"]'
   textarea: "textarea.d-text"
   send_button: 'button.d-button:has-text("发送")'
+  stream_key: ""   # 待真实开播时用 DevTools 找到推流码元素后填入
 
 # 日志配置
 logging:
   level: "INFO"
   save_to_file: true
   file_path: "logs/assistant.log"
+
+# 观众档案存储
+storage:
+  db_path: "data/penggen.db"   # 观众/评论 SQLite 落盘位置
 
 # OBS Overlay（浏览器源）
 overlay:
@@ -78,6 +83,12 @@ tts:
   templates:             # 播报文案外置：TikTok 多语言时改配置不改代码
     hot: "已经有 {count} 个人在问：{text}"
     returning: "老朋友来了，{user} 已经来过 {n} 次啦"
+
+# 驱动（验收用）
+driver: "real"              # real(真实浏览器监听) | replay(剧本回放)
+replay:
+  script_path: "tests/replay/hot_question.yaml"
+  speed: 1.0                # 剧本时间线加速倍数
 
 # 一键开播
 launcher:

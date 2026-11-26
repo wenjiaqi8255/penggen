@@ -60,7 +60,8 @@ class ConfigLoader:
 
     @property
     def live_url(self) -> str:
-        return self.get('live.url')
+        platform = self.get('platform', 'xiaohongshu')
+        return self.get(f'live.{platform}.url') or self.get('live.url')
 
     @property
     def ai_config(self) -> Dict[str, Any]:
@@ -79,7 +80,12 @@ class ConfigLoader:
 
     @property
     def selectors(self) -> Dict[str, Any]:
-        return self.get('selectors', {})
+        platform = self.get('platform', 'xiaohongshu')
+        path = f"config/selectors/{platform}.yaml"
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                return yaml.safe_load(f) or {}
+        return self.get('selectors', {})  # 回退：未拆文件时用内联段
 
     @property
     def logging_config(self) -> Dict[str, Any]:

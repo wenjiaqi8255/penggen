@@ -65,6 +65,20 @@ uv run main.py
 
 > **提示**：支持中英文括号（`[]` 或 `【】`）。只有主播本人发送的指令才会生效，观众发送会被视为普通评论。
 
+## 直播工作台（Workbench）
+
+| 功能 | 开关 | 说明 |
+|---|---|---|
+| 登录持久化 | `browser.mode` | `persistent` 免重复登录；`attach` 连常驻 Chrome（launch.py 自动拉起） |
+| 热点问题 overlay | `overlay.enabled` | OBS 添加浏览器源：`http://127.0.0.1:8787/overlay?max=5` |
+| TTS 朗读 | `tts.enabled` | `mode: hot` 只读热点和老朋友；`all` 逐条读 |
+| 观众档案 | 始终开启 | 数据在 `data/penggen.db`，回头观众自动播报 |
+| 场后报告 | 始终开启 | 结束时写入 `reports/session_*.md` |
+| 一键开播 | — | `uv run launch.py`（Chrome+OBS+音乐+捧哏） |
+| Agent 验收 | — | `uv run uat.py preflight / replay / live-watch` |
+
+数据边界：仅记录公屏可见内容（昵称/评论/时间），不推断粉丝身份与观看时长。
+
 ## 配置详解
 
 ### AI 网关配置
