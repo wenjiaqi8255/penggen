@@ -250,6 +250,14 @@ class AssistantApp:
                 await self.overlay.stop()
             if self.tts:
                 await self.tts.stop()
+            try:
+                from src.report import generate_report
+                path = generate_report(self.store, self.session_id,
+                                       hot_questions=self.aggregator.snapshot(10),
+                                       metrics=self.metrics)
+                self.logger.info(f"📄 直播报告已生成: {path}")
+            except Exception as e:
+                self.logger.warning(f"报告生成失败: {e}")
             self.store.close()
 
 if __name__ == "__main__":

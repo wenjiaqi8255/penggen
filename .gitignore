@@ -29,6 +29,10 @@ logs/
 .env
 .env.*
 
+# Runtime data and generated reports
+data/
+reports/
+
 # Config file (remove from VCS, keep example)
 config/config.yaml
 
