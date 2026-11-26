@@ -1,5 +1,6 @@
 """Agent 验收入口。
 uv run uat.py preflight          # L2：配置/端口/TTS/选择器体检
+uv run uat.py surface            # L2：AC1 登录持久化 + AC6 overlay 渲染
 uv run uat.py replay             # L1：回放全链路断言
 uv run uat.py live-watch         # L3：真实开播后的日志分析
 """
@@ -265,6 +266,131 @@ def cmd_live_watch(args):
     print("\n人工清单：① TTS 是否响 ② overlay 是否更新 ③ 回复是否得体 ④ 老朋友播报是否触发")
 
 
+def cmd_surface(args):
+    """L2 surface：AC1 登录持久化 + AC6 overlay 渲染。不需要开播。
+
+    AC1：persistent profile 双启动——第一次启动若未登录则等待人工登录（enrollment），
+    第二次启动断言登录态保持（cookie 持久化的真正断言）。全程只读：不开播、不发评论。
+    AC6：独立起 OverlayServer（假聚合器数据）→ 无头浏览器渲染 /overlay →
+    程序化断言背景透明（OBS 白底问题）+ 热点内容渲染；截图落盘供视觉判读。
+    """
+    from playwright.async_api import async_playwright
+
+    loader = ConfigLoader()
+    browser_cfg = load_config().get("browser", {}) or {}
+    profile = os.path.expanduser(
+        browser_cfg.get("chrome_profile", "~/.penggen/chrome-profile"))
+
+    async def is_logged_in(page):
+        """登录判定：跳登录页或出现密码框 = 未登录；否则视为已登录（诚实报告证据）。"""
+        if "login" in (page.url or ""):
+            return False, "跳转到登录页"
+        try:
+            if await page.locator('input[type="password"]').count():
+                return False, "页面出现密码输入框"
+        except Exception:
+            pass
+        return True, "无登录页特征"
+
+    async def run_surface(pw):
+        # ---- AC1 登录持久化 ----
+        if not loader.live_url:
+            check("AC1 登录持久化", False,
+                  "live url 未配置（live.{platform}.url 或 live.url）")
+        else:
+            async def one_launch():
+                ctx = await pw.chromium.launch_persistent_context(
+                    profile, headless=False)
+                page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+                ok, why = False, "页面加载失败"
+                try:
+                    await page.goto(loader.live_url, wait_until="domcontentloaded")
+                    await asyncio.sleep(2)
+                    ok, why = await is_logged_in(page)
+                except Exception as e:
+                    why = f"页面加载失败: {e}"
+                return ctx, page, ok, why
+
+            ctx, page, ok, why = await one_launch()
+            if not ok:
+                print("  → 未检测到登录态。请在打开的浏览器中登录小红书（最长等 3 分钟）…")
+                deadline = time.time() + 180
+                while time.time() < deadline:
+                    await asyncio.sleep(3)
+                    try:
+                        ok, why = await is_logged_in(page)
+                    except Exception:
+                        ok, why = False, "页面不可用"
+                    if ok:
+                        break
+            if not ok:
+                check("AC1 登录持久化", False,
+                      f"等待登录超时（{why}）。手动登录一次后重跑即验持久化")
+                await ctx.close()
+            else:
+                # 顺手找稳定登录标识，给出 login_check_selector 建议（不自动写配置）
+                for cand in ('img[class*="avatar" i]', '[class*="avatar" i]',
+                             'img[class*="Avatar"]'):
+                    try:
+                        if await page.locator(cand).count():
+                            print(f"  → 建议 browser.login_check_selector: {cand}")
+                            break
+                    except Exception:
+                        pass
+                await ctx.close()
+                # AC1 的真正断言：第二次启动无需人工，登录态保持
+                ctx2, _, ok2, why2 = await one_launch()
+                await ctx2.close()
+                check("AC1 登录持久化", ok2, f"二次启动登录态: {why2}")
+
+        # ---- AC6 overlay 渲染 ----
+        port = 8898
+        if port_open(port):
+            check("AC6 overlay 渲染", False, f"测试端口 {port} 被占用")
+            return
+        fake_state = {"hot": [{"text": "这个多少钱", "count": 3},
+                              {"text": "可以发顺丰吗", "count": 1}],
+                      "session": {"viewers": 2},
+                      "now": "surface 测试"}
+        from src.overlay_server import OverlayServer
+        server = OverlayServer({"port": port}, lambda: fake_state)
+        await server.start()
+        try:
+            browser = await pw.chromium.launch(headless=True)
+            page = await browser.new_page()
+            await page.goto(f"http://127.0.0.1:{port}/overlay")
+            await asyncio.sleep(1.5)  # 首次 fetch + 渲染
+            bg = await page.evaluate(
+                "getComputedStyle(document.body).backgroundColor")
+            body_text = await page.inner_text("body")
+            os.makedirs("logs", exist_ok=True)
+            shot = "logs/overlay_surface.png"
+            await page.screenshot(path=shot)
+            await browser.close()
+            transparent = bg in ("rgba(0, 0, 0, 0)", "transparent")
+            check("AC6 overlay 透明背景", transparent,
+                  f"body backgroundColor = {bg}（非透明会在 OBS 出白底）")
+            rendered = "这个多少钱" in body_text
+            check("AC6 overlay 内容渲染", rendered,
+                  "热点列表含测试数据" if rendered else body_text[:60])
+            print(f"  → 截图已存 {shot}（视觉判读：卡片可读性）")
+        finally:
+            await server.stop()
+
+    async def run_all():
+        async with async_playwright() as pw:
+            await run_surface(pw)
+
+    try:
+        asyncio.run(run_all())
+    except Exception as e:
+        check("surface 运行", False, str(e))
+
+    failed = [r for r in RESULTS if r[1] is False]
+    print(f"\nL2 surface: {len(RESULTS) - len(failed)} 通过 / {len(failed)} 失败")
+    sys.exit(1 if failed else 0)
+
+
 def main():
     parser = argparse.ArgumentParser(description="捧哏 Agent 验收工具")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -276,9 +402,10 @@ def main():
     p2.add_argument("--no-tts", action="store_true", help="AC4：禁用 TTS 验证隔离")
     p2.add_argument("--seed-returning", action="store_true", help="AC5：预置历史场次")
     sub.add_parser("live-watch", help="L3 日志分析")
+    p4 = sub.add_parser("surface", help="L2 surface：AC1 登录持久化 + AC6 overlay 渲染")
     args = parser.parse_args()
     {"preflight": cmd_preflight, "replay": cmd_replay,
-     "live-watch": cmd_live_watch}[args.cmd](args)
+     "live-watch": cmd_live_watch, "surface": cmd_surface}[args.cmd](args)
 
 
 if __name__ == "__main__":
