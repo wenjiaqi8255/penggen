@@ -115,7 +115,8 @@ selectors 整套换 `data-e2e` 锚点为主、`live-shared-ui-*` 类名回退（
 - 现有测试更新（sender 行为变化）
 
 **L2 实测 checklist**（外部依赖：海外区 TikTok 账号 + 海外网络；就绪后执行）
-1. 实测前重核选择器（TikTok DOM 可能已变，以当日 social_stream tiktok.js 为准）
+0. 实测工具：`uat.py calibrate`（选择器/DOM 校准命令，参照 xiaohongshu 版 surface/preflight 模式，随第一批实现）——开播状态下抓真实 DOM、逐个验证 §6 选择器、失效项输出候选结构
+1. 实测前重核选择器（TikTok DOM 可能已变，以当日 social_stream tiktok.js 为准；calibrate 是执行手段）
 2. 候选页面对比：`tiktok.com/@handle/live` vs `livecenter.tiktok.com/common_live_chat`（官方网页聊天中控），选定后固化 `live.url` 推荐
 3. 登录（主播账号或小号——观众视角**必须登录**才能看到聊天）→ 开播 → 接入 → 注入成功
 4. 另一设备发测试评论 → 抓到入库
