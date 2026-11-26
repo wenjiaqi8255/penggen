@@ -20,6 +20,8 @@
 - 提交信息用 conventional commits（`feat:` / `test:` / `docs:` / `chore:`）
 - 每个任务结束时代码必须可运行：`uv run python -c "import main"` 不报错（Task 10 之前）
 - **直播中零操作铁律**：任何新功能不得在直播中增加必要操作；TTS/overlay 故障必须静默降级，主链路（监听→入库→回复）不受影响（AC4 有专项验收）
+- **配置提交策略**：`config/config.yaml` 在 .gitignore 中——每次改本地配置必须同步 `config/config.yaml.example` 并提交 example（含房间号，不入库）
+- **依赖风险标注**：`edge-tts` 走微软非官方接口（2024-2026 多次封锁-修复循环），锁 `edge-tts>=7.2`；失败静默降级 + `enabled: false` 一键关闭是硬要求
 
 ## Acceptance Criteria（UAT 验收清单）
 
@@ -30,8 +32,8 @@
 | AC1 | 登录持久化：同 profile 二次启动不要求人工登录（登录检测选择器自动命中） | L2 | Agent |
 | AC2 | 一键开播：冷启动 `uv run launch.py` 后 Chrome(调试口)+OBS+音乐+捧哏全部就绪，人工步骤 ≤2（点"开始直播"+OBS"开始推流"），耗时 ≤1 分钟 | L2+L3 | Agent+人 |
 | AC3 | 热点检测：回放剧本中 2 条相似问题 → overlay `/api/state` 计数=2，TTS dry-run 日志出现一次播报 | L1+L3 | Agent |
-| AC4 | 直播中零操作：禁用 overlay 或 TTS 后，评论入库与回复链路行为不变；回放全程无未捕获异常 | L1 | Agent |
-| AC5 | 老朋友播报：跨场第二次出现的观众触发一次播报，同场不重复 | L1 | Agent |
+| AC4 | 直播中零操作：`uat.py replay --no-tts --no-overlay` 时评论入库数不变、TTS 零输出、无未捕获异常 | L1 | Agent |
+| AC5 | 老朋友播报：`uat.py replay --seed-returning` 预置历史场次后触发一次播报，同场不重复（L0 由 test_store 覆盖） | L0+L1 | Agent |
 | AC6 | overlay 渲染：卡片可读、透明背景正确（Playwright 截图 + 视觉模型验收）；OBS 浏览器源不出现白底 | L2 | Agent(视觉)+人 |
 | AC7 | 场后报告：结束自动生成 `reports/session_*.md`，含四要素（观众数/新旧/热点/发言Top） | L1 | Agent |
 | AC8 | TTS 节流：任意两次播报间隔 ≥ `tts.min_interval` | L0 | Agent |
@@ -50,6 +52,7 @@ src/
   report.py           # 新建：场后 markdown 报告
   launcher.py         # 新建：开播前命令编排（Chrome/OBS/音乐/剪贴板）
   replay_driver.py    # 新建：假弹幕驱动（与 CommentListener 同接口，L1 验收用）
+  driver.py           # 新建：CommentDriver Protocol（驱动统一接口，TikTok 第三实现落点）
   main.py             # 修改：接线（Task 3/5/7/9/12/14 各改一处）
 web/
   overlay.html        # 新建：overlay 页面（vanilla JS 轮询）
@@ -177,7 +180,7 @@ def test_attach_mode_reads_config():
 - [ ] **Step 2: 跑测试确认失败**
 
 Run: `uv run pytest tests/test_browser_manager.py -v`
-Expected: FAIL with `AttributeError: ... 'cdp_endpoint'`（旧类无此方法/属性）
+Expected: FAIL with `AttributeError`（旧类无 `mode`/`cdp_endpoint` 属性）
 
 - [ ] **Step 3: 重写 src/browser_manager.py**
 
@@ -268,8 +271,10 @@ class BrowserManager:
                 return
             except Exception:
                 self.logger.warning("未检测到登录态，请人工登录。")
-        self.logger.info("请在打开的浏览器中登录小红书；完成后回到终端按回车继续…")
-        await asyncio.get_event_loop().run_in_executor(None, input)
+        prompt = self.config.get('browser.login_prompt',
+                                 '请在打开的浏览器中登录小红书；完成后回到终端按回车继续…')
+        self.logger.info(prompt)
+        await asyncio.to_thread(input)  # 3.12 起 get_event_loop 已入弃用通道
 
     async def stop(self):
         # attach 模式下 close() 仅断开连接，不会关掉用户的 Chrome
@@ -296,6 +301,7 @@ browser:
   cdp_port: 9222
   chrome_profile: "~/.penggen/chrome-profile"
   login_check_selector: "" # 控制台已登录标识元素；真实开播时用 DevTools 找到后填入
+  login_prompt: ""         # 登录提示文案；留空用默认（TikTok 接入时改配置不改代码）
 ```
 
 - [ ] **Step 5: 跑测试 + 真实验证**
@@ -306,7 +312,7 @@ Expected: 2 passed；首次运行需登录一次，**第二次启动不再要求
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/browser_manager.py config/config.yaml tests/test_browser_manager.py
+git add src/browser_manager.py config/config.yaml.example tests/test_browser_manager.py
 git commit -m "feat: browser modes (attach/persistent/own) with auto login detection"
 ```
 
@@ -320,11 +326,12 @@ git commit -m "feat: browser modes (attach/persistent/own) with auto login detec
 
 **Interfaces:**
 - Produces:
-  - `Store(db_path: str)`；`start_session() -> int`；`end_session(session_id: int) -> None`
-  - `note_viewer_presence(user: str, session_id: int, ts: float) -> dict | None`
+  - `Store(db_path: str)`；`start_session(platform="xiaohongshu") -> int`；`end_session(session_id: int) -> None`
+  - `note_viewer_presence(user: str, session_id: int, ts: float, platform="xiaohongshu") -> dict | None`
     返回 `{"user": str, "prior_sessions": int, "total_comments": int}`，仅当"该观众在本场第一次出现 且 此前已在 ≥1 个历史场次出现过"时返回，否则 None
-  - `record_comment(session_id: int, user: str, content: str, is_host: bool, ts: float) -> None`
-  - `get_viewer(user: str) -> dict | None`；`close() -> None`
+  - `record_comment(session_id: int, user: str, content: str, is_host: bool, ts: float, platform="xiaohongshu") -> None`
+  - `get_viewer(user: str, platform="xiaohongshu") -> dict | None`；`close() -> None`
+  - 平台参数全带默认值 → 现有/未来小红书调用点零改动，TikTok 接入时传 `platform="tiktok"` 即可（架构评审 B1：现在一行，免将来建表迁移）
 
 - [ ] **Step 1: 写失败测试**
 
@@ -380,10 +387,15 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'src.store'`
 ```python
 import os
 import sqlite3
+import time
 
 
 class Store:
-    """SQLite 持久化：场次、逐条评论、观众跨场档案。"""
+    """SQLite 持久化：场次、逐条评论、观众跨场档案。
+
+    platform 维度从第一天就建进主键（架构评审 B1）：TikTok 接入时观众 ID
+    空间不同，复合主键避免跨平台同名串档，也免去将来的建表迁移。
+    """
 
     def __init__(self, db_path: str):
         directory = os.path.dirname(db_path)
@@ -398,11 +410,13 @@ class Store:
         CREATE TABLE IF NOT EXISTS sessions(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             started_at REAL NOT NULL,
-            ended_at REAL
+            ended_at REAL,
+            platform TEXT NOT NULL DEFAULT 'xiaohongshu'
         );
         CREATE TABLE IF NOT EXISTS comments(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             session_id INTEGER NOT NULL REFERENCES sessions(id),
+            platform TEXT NOT NULL DEFAULT 'xiaohongshu',
             user TEXT NOT NULL,
             content TEXT NOT NULL,
             is_host INTEGER NOT NULL DEFAULT 0,
@@ -410,22 +424,26 @@ class Store:
         );
         CREATE INDEX IF NOT EXISTS idx_comments_user ON comments(user);
         CREATE TABLE IF NOT EXISTS viewers(
-            user TEXT PRIMARY KEY,
+            platform TEXT NOT NULL,
+            user TEXT NOT NULL,
             first_seen REAL NOT NULL,
             last_seen REAL NOT NULL,
-            total_comments INTEGER NOT NULL DEFAULT 0
+            total_comments INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (platform, user)
         );
         CREATE TABLE IF NOT EXISTS viewer_sessions(
+            platform TEXT NOT NULL,
             user TEXT NOT NULL,
             session_id INTEGER NOT NULL,
-            PRIMARY KEY (user, session_id)
+            PRIMARY KEY (platform, user, session_id)
         );
         """)
         self.conn.commit()
 
-    def start_session(self) -> int:
+    def start_session(self, platform: str = "xiaohongshu") -> int:
         cur = self.conn.execute(
-            "INSERT INTO sessions(started_at) VALUES (?)", (__import__("time").time(),)
+            "INSERT INTO sessions(started_at, platform) VALUES (?, ?)",
+            (time.time(), platform),
         )
         self.conn.commit()
         return cur.lastrowid
@@ -437,29 +455,32 @@ class Store:
         )
         self.conn.commit()
 
-    def note_viewer_presence(self, user: str, session_id: int, ts: float):
+    def note_viewer_presence(self, user: str, session_id: int, ts: float,
+                             platform: str = "xiaohongshu"):
         """本场首次出现的观众返回其历史档案（老朋友事件），否则返回 None。"""
         cur = self.conn.execute(
-            "INSERT OR IGNORE INTO viewer_sessions(user, session_id) VALUES (?, ?)",
-            (user, session_id),
+            "INSERT OR IGNORE INTO viewer_sessions(platform, user, session_id) VALUES (?, ?, ?)",
+            (platform, user, session_id),
         )
         if cur.rowcount == 0:
             return None  # 本场已经出现过
 
         prior = self.conn.execute(
-            "SELECT COUNT(*) AS n FROM viewer_sessions WHERE user=? AND session_id != ?",
-            (user, session_id),
+            "SELECT COUNT(*) AS n FROM viewer_sessions "
+            "WHERE platform=? AND user=? AND session_id != ?",
+            (platform, user, session_id),
         ).fetchone()["n"]
 
         row = self.conn.execute(
-            "SELECT total_comments FROM viewers WHERE user=?", (user,)
+            "SELECT total_comments FROM viewers WHERE platform=? AND user=?",
+            (platform, user),
         ).fetchone()
         total = row["total_comments"] if row else 0
 
         if row is None:
             self.conn.execute(
-                "INSERT INTO viewers(user, first_seen, last_seen, total_comments) VALUES (?,?,?,0)",
-                (user, ts, ts),
+                "INSERT INTO viewers(platform, user, first_seen, last_seen, total_comments) "
+                "VALUES (?,?,?,?,0)", (platform, user, ts, ts),
             )
         self.conn.commit()
 
@@ -468,26 +489,28 @@ class Store:
         return None
 
     def record_comment(self, session_id: int, user: str, content: str,
-                       is_host: bool, ts: float):
+                       is_host: bool, ts: float, platform: str = "xiaohongshu"):
         self.conn.execute(
-            "INSERT INTO comments(session_id, user, content, is_host, ts) VALUES (?,?,?,?,?)",
-            (session_id, user, content, 1 if is_host else 0, ts),
+            "INSERT INTO comments(session_id, platform, user, content, is_host, ts) "
+            "VALUES (?,?,?,?,?,?)",
+            (session_id, platform, user, content, 1 if is_host else 0, ts),
         )
         self.conn.execute(
-            """INSERT INTO viewers(user, first_seen, last_seen, total_comments)
-               VALUES (?,?,?,1)
-               ON CONFLICT(user) DO UPDATE SET
+            """INSERT INTO viewers(platform, user, first_seen, last_seen, total_comments)
+               VALUES (?,?,?,?,1)
+               ON CONFLICT(platform, user) DO UPDATE SET
                  last_seen=excluded.last_seen, total_comments=total_comments+1""",
-            (user, ts, ts),
+            (platform, user, ts, ts),
         )
         self.conn.commit()
 
-    def get_viewer(self, user: str):
+    def get_viewer(self, user: str, platform: str = "xiaohongshu"):
         row = self.conn.execute(
-            """SELECT v.user, v.first_seen, v.last_seen, v.total_comments,
-                      (SELECT COUNT(*) FROM viewer_sessions vs WHERE vs.user = v.user) AS sessions_count
-               FROM viewers v WHERE v.user=?""",
-            (user,),
+            """SELECT v.platform, v.user, v.first_seen, v.last_seen, v.total_comments,
+                      (SELECT COUNT(*) FROM viewer_sessions vs
+                        WHERE vs.platform = v.platform AND vs.user = v.user) AS sessions_count
+               FROM viewers v WHERE v.platform=? AND v.user=?""",
+            (platform, user),
         ).fetchone()
         return dict(row) if row else None
 
@@ -512,7 +535,7 @@ git commit -m "feat: add sqlite store with cross-session viewer profiles"
 ### Task 3: 把 Store 接进 main.py（记录每一场）
 
 **Files:**
-- Modify: `src/main.py`
+- Modify: `main.py`
 
 **Interfaces:**
 - Consumes: Task 2 的 `Store`
@@ -523,7 +546,6 @@ git commit -m "feat: add sqlite store with cross-session viewer profiles"
 在 `main.py` 顶部 import 区加：
 
 ```python
-import os
 from src.store import Store
 ```
 
@@ -541,7 +563,7 @@ from src.store import Store
         self.logger.info(f"🗂️ Session #{self.session_id} started.")
 ```
 
-在 `_handle_new_comment` 开头（`user = comment.get('user')` 之后）加：
+在 `_handle_new_comment` 开头（`is_host = comment.get('is_host', False)` 之后——注意必须在 content/is_host 都已定义的行之后，否则 NameError）加：
 
 ```python
         self.store.record_comment(self.session_id, user, content, is_host, time.time())
@@ -578,7 +600,7 @@ Expected: 全部 passed
 - [ ] **Step 4: Commit**
 
 ```bash
-git add src/main.py
+git add main.py
 git commit -m "feat: persist every session and comment to sqlite"
 ```
 
@@ -592,7 +614,7 @@ git commit -m "feat: persist every session and comment to sqlite"
 
 **Interfaces:**
 - Produces:
-  - `QuestionAggregator(window_seconds=300, hot_threshold=2, similarity=0.75, clock=time.time)`（`clock` 可注入，供测试控制时间）
+  - `QuestionAggregator(window_seconds=300, hot_threshold=2, similarity=0.75, clock=time.time, normalize_fn=normalize)`（`clock`/`normalize_fn` 可注入：测试控时间；TikTok 英文场景时替换分词/相似度策略，不必改类）
   - `add(user: str, content: str, ts: float | None = None) -> dict | None`
     当该评论所属簇恰好达到 `hot_threshold` 时返回 `{"text": str, "count": int}`（每簇只触发一次），否则 None
   - `snapshot(top: int = 5) -> list[dict]`，元素 `{"text": str, "count": int}`，按次数降序
@@ -664,11 +686,12 @@ class QuestionAggregator:
     """滑动窗口内把相似评论聚成簇；簇计数达到阈值时触发一次热点事件。"""
 
     def __init__(self, window_seconds: int = 300, hot_threshold: int = 2,
-                 similarity: float = 0.75, clock=time.time):
+                 similarity: float = 0.75, clock=time.time, normalize_fn=normalize):
         self.window_seconds = window_seconds
         self.hot_threshold = hot_threshold
         self.similarity = similarity
         self.clock = clock
+        self.normalize_fn = normalize_fn
         self.clusters: list[dict] = []
 
     def _prune(self):
@@ -679,7 +702,7 @@ class QuestionAggregator:
     def add(self, user: str, content: str, ts: float | None = None) -> dict | None:
         self._prune()
         text = content.strip()
-        norm = normalize(text)
+        norm = self.normalize_fn(text)
         if not norm:
             return None
         ts = ts if ts is not None else self.clock()
@@ -720,7 +743,7 @@ git commit -m "feat: add question aggregator with sliding-window clustering"
 ### Task 5: 接线聚合器 + 老朋友事件
 
 **Files:**
-- Modify: `src/main.py`
+- Modify: `main.py`
 
 **Interfaces:**
 - Consumes: Task 2 `note_viewer_presence`、Task 4 `QuestionAggregator`
@@ -749,7 +772,9 @@ from src.aggregator import QuestionAggregator
 ```python
         presence = self.store.note_viewer_presence(user, self.session_id, time.time())
         if presence and self.tts:
-            self.tts.speak(f"老朋友来了，{user} 已经来过 {presence['prior_sessions'] + 1} 次啦")
+            tpl = self.config.get('tts.templates.returning',
+                                  '老朋友来了，{user} 已经来过 {n} 次啦')
+            self.tts.speak(tpl.format(user=user, n=presence['prior_sessions'] + 1))
 ```
 
 在 `processed_comment` 判空 return 之后加：
@@ -757,8 +782,9 @@ from src.aggregator import QuestionAggregator
 ```python
             hot = self.aggregator.add(comment['user'], comment['content'])
             if hot and self.tts:
-                text = hot['text'][:20]
-                self.tts.speak(f"已经有 {hot['count']} 个人在问：{text}")
+                tpl = self.config.get('tts.templates.hot',
+                                      '已经有 {count} 个人在问：{text}')
+                self.tts.speak(tpl.format(count=hot['count'], text=hot['text'][:20]))
 ```
 
 - [ ] **Step 2: 验证**
@@ -768,7 +794,7 @@ Run: `uv run pytest -v`（全绿）+ `uv run python -c "import main"` 无报错
 - [ ] **Step 3: Commit**
 
 ```bash
-git add src/main.py
+git add main.py
 git commit -m "feat: wire aggregator and returning-viewer events into main loop"
 ```
 
@@ -798,13 +824,13 @@ async def test_state_endpoint(tmp_path):
     html.write_text("<html><body>overlay</body></html>", encoding="utf-8")
     server = OverlayServer({"port": 0, "template_path": str(html)},
                            get_state=lambda: {"hot": [{"text": "多少钱", "count": 3}]})
-    client = TestClient(TestServer(server.create_app()))
-    resp = await client.get("/api/state")
-    data = await resp.json()
-    assert data["hot"][0]["text"] == "多少钱"
-    resp = await client.get("/overlay")
-    assert "overlay" in await resp.text()
-    await client.close()
+    # 注意：TestClient 必须用 async with 启动内嵌 server，否则请求会断言失败
+    async with TestClient(TestServer(server.create_app())) as client:
+        resp = await client.get("/api/state")
+        data = await resp.json()
+        assert data["hot"][0]["text"] == "多少钱"
+        resp = await client.get("/overlay")
+        assert "overlay" in await resp.text()
 ```
 
 注意：测试文件需要 asyncio 支持 —— 在 `pyproject.toml` 的 `[tool.pytest.ini_options]` 加一行：
@@ -880,7 +906,7 @@ git commit -m "feat: add local overlay state server"
 
 **Files:**
 - Create: `web/overlay.html`
-- Modify: `src/main.py`
+- Modify: `main.py`
 
 **Interfaces:**
 - Consumes: Task 6 `OverlayServer`、Task 4 `aggregator.snapshot()`、`self.store`、`self.session_id`
@@ -997,7 +1023,7 @@ Expected: overlay 页 3 秒内出现带计数徽章的问题卡片；OBS 里添�
 - [ ] **Step 5: Commit**
 
 ```bash
-git add web/overlay.html src/main.py config/config.yaml
+git add web/overlay.html main.py config/config.yaml.example
 git commit -m "feat: hot-questions overlay page for OBS browser source"
 ```
 
@@ -1085,8 +1111,8 @@ from src.logger import setup_logger
 def _default_player_cmd(path: str) -> str:
     if sys.platform == "darwin":
         return f'afplay "{path}"'
-    if sys.platform == "win32":
-        return f'powershell -c (New-Object Media.SoundPlayer "{path}").PlaySync()'
+    # 注意：Windows 的 Media.SoundPlayer 只支持 WAV，不支持 edge-tts 输出的 MP3
+    # （微软文档明示），所以 win32/linux 统一走 ffplay；无 ffplay 时该次朗读静默跳过
     return f'ffplay -nodisp -autoexit -loglevel quiet "{path}"'
 
 
@@ -1141,8 +1167,12 @@ class TTSService:
             path = os.path.join(tempfile.gettempdir(), f"penggen_tts_{int(time.time()*1000)}.mp3")
             try:
                 await self._synth(text, self.voice, path)
-                proc = await asyncio.create_subprocess_shell(self._player(path))
-                await proc.wait()
+                result = self._player(path)
+                if asyncio.iscoroutine(result):
+                    await result  # 注入的 async fake player（测试用）
+                else:
+                    proc = await asyncio.create_subprocess_shell(result)
+                    await proc.wait()
             except Exception as e:
                 self.logger.error(f"TTS failed: {e}")
             finally:
@@ -1171,7 +1201,7 @@ git commit -m "feat: add throttled edge-tts speech queue"
 ### Task 9: TTS 接线 + 配置
 
 **Files:**
-- Modify: `src/main.py`、`config/config.yaml`
+- Modify: `main.py`、`config/config.yaml`
 
 **Interfaces:**
 - Consumes: Task 5 的 `self.tts` 占位、Task 8 `TTSService`
@@ -1208,16 +1238,46 @@ from src.tts_service import TTSService
                 self.tts.speak(f"{comment['user']}说：{comment['content'][:30]}")
 ```
 
+同 Step 内追加 reply_generator persona 外置（架构评审 M3，TikTok 前置：文案进配置不改代码）。
+
+`src/reply_generator.py` 中，prompt 构造改为：
+
+```python
+        persona = self.config.get(
+            'ai.persona_template',
+            '你是{platform}直播间的 AI 数字人助手，主播"{host_name}"正在{host_status}。'
+        ).format(platform=self.config.get('platform', '小红书'),
+                 host_name=host_name, host_status=host_status)
+        max_chars = int(self.config.get('ai.max_reply_chars', 30))
+
+        prompt = f"""{persona}
+{extra_instr}
+最近评论：
+{self._format_recent_comments(context_str)}
+
+当前观众 {comment['user']} 说：{comment['content']}
+
+请生成一个友好、简短的回复（不超过{max_chars}字），保持直播间活跃氛围。
+```
+
+（prompt 其余要求行与 `max_tokens` 不变；缺省值 = 现文案，行为零变化。）
+
 - [ ] **Step 2: config.yaml 加配置段**
 
 ```yaml
+# 平台标识（TikTok 前置：persona/选择器文件都按它路由）
+platform: "xiaohongshu"
+
 # TTS 朗读
 tts:
   enabled: true
-  mode: "hot"            # off(不生效,enabled=false即可) | hot(只读热点/老朋友) | all(逐条读)
+  mode: "hot"            # hot(只读热点/老朋友) | all(逐条读)；关闭用 enabled: false
   voice: "zh-CN-XiaoxiaoNeural"
   hot_threshold: 2       # 同类问题达到几条算热点
   min_interval: 20       # 两次朗读最小间隔（秒）
+  templates:             # 播报文案外置：TikTok 多语言时改配置不改代码
+    hot: "已经有 {count} 个人在问：{text}"
+    returning: "老朋友来了，{user} 已经来过 {n} 次啦"
 ```
 
 - [ ] **Step 3: 手动验证**
@@ -1229,7 +1289,7 @@ Expected: 20 秒内听到"已经有 2 个人在问：多少钱"；macOS 直接�
 
 ```bash
 uv run pytest -v
-git add src/main.py config/config.yaml
+git add main.py config/config.yaml.example
 git commit -m "feat: speak hot questions and returning viewers via tts"
 ```
 
@@ -1250,7 +1310,7 @@ git commit -m "feat: speak hot questions and returning viewers via tts"
 `tests/test_launcher.py`：
 
 ```python
-from src.launcher import build_commands
+from src.launcher import build_chrome_command, build_commands, port_open
 
 def test_build_commands_full():
     cfg = {"obs": True, "obs_app_name": "OBS", "music_command": "open -a Music"}
@@ -1298,6 +1358,7 @@ Expected: FAIL `ModuleNotFoundError`
 `src/launcher.py`：
 
 ```python
+import os
 import socket
 import subprocess
 
@@ -1329,9 +1390,10 @@ def build_chrome_command(browser_cfg: dict, url: str) -> str | None:
     port = int(browser_cfg.get("cdp_port", 9222))
     if port_open(port):
         return None
-    profile = browser_cfg.get("chrome_profile", "~/.penggen/chrome-profile")
+    profile = os.path.expanduser(
+        browser_cfg.get("chrome_profile", "~/.penggen/chrome-profile"))
     return (f'open -na "Google Chrome" --args --remote-debugging-port={port} '
-            f'--user-data-dir={profile} "{url}"')
+            f'--user-data-dir="{profile}" "{url}"')
 ```
 
 `launch.py`（项目根）：
@@ -1398,7 +1460,7 @@ Expected: 6 passed；launch 流程正常
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/launcher.py launch.py tests/test_launcher.py config/config.yaml
+git add src/launcher.py launch.py tests/test_launcher.py config/config.yaml.example
 git commit -m "feat: one-command launch with chrome cdp bootstrap"
 ```
 
@@ -1478,7 +1540,7 @@ async def copy_stream_key(page, cfg: dict, selectors: dict) -> bool:
 ```python
         from src.launcher import copy_stream_key
         key_url = self.config.get('live.stream_key_url')
-        if key_url:
+        if key_url and self.config.get('driver', 'real') != 'replay':  # replay 无页面，跳过
             await self.browser_manager.page.goto(key_url)
             ok = await copy_stream_key(self.browser_manager.page, {},
                                        self.config.selectors)
@@ -1503,7 +1565,7 @@ async def copy_stream_key(page, cfg: dict, selectors: dict) -> bool:
 
 ```bash
 uv run pytest tests/test_launcher.py -v
-git add src/launcher.py launch.py src/main.py config/config.yaml tests/test_launcher.py
+git add src/launcher.py launch.py main.py config/config.yaml.example tests/test_launcher.py
 git commit -m "feat: optional stream-key clipboard copy behind config selectors"
 ```
 
@@ -1514,7 +1576,7 @@ git commit -m "feat: optional stream-key clipboard copy behind config selectors"
 **Files:**
 - Create: `src/report.py`
 - Test: `tests/test_report.py`
-- Modify: `src/main.py`、`.gitignore`
+- Modify: `main.py`、`.gitignore`
 
 **Interfaces:**
 - Consumes: Task 2 `Store` 的表结构
@@ -1550,8 +1612,8 @@ def test_report_content(tmp_path):
                            hot_questions=[{"text": "多少钱", "count": 2}],
                            metrics={"replies_sent": 3}, out_dir=str(tmp_path))
     text = open(path, encoding="utf-8").read()
-    assert "本场观众: 2" in text          # alice + bob（不含主播）
-    assert "回头观众: 1" in text and "新观众: 1" in text
+    assert "发言观众: 2 人" in text       # alice + bob（不含主播）
+    assert "新观众 1" in text and "回头观众 1" in text
     assert "alice" in text and "多少钱" in text
     store.close()
 ```
@@ -1663,7 +1725,7 @@ reports/
 ```bash
 uv run pytest -v
 # 手动：跑一场短直播后检查 reports/session_*.md
-git add src/report.py tests/test_report.py src/main.py .gitignore
+git add src/report.py tests/test_report.py main.py .gitignore
 git commit -m "feat: post-live markdown report with viewer proxies"
 ```
 
@@ -1698,13 +1760,35 @@ git commit -m "feat: post-live markdown report with viewer proxies"
 
 把 Task 0/7/9/10/14 新增的 `browser`/`overlay`/`tts`/`launcher`/`storage`/`driver`/`replay` 段与 `selectors.stream_key` 同步进 `config/config.yaml.example`（注释保留）。
 
-- [ ] **Step 3: 全量回归 + Commit**
+- [ ] **Step 3: selectors 平台化（架构评审 M2，TikTok 前置）**
+
+把 `config/config.yaml` 的 `selectors:` 整段平移到新文件 `config/selectors/xiaohongshu.yaml`（原内联段保留作回退），`src/config_loader.py` 的 selectors/live_url property 改为按 `platform` 键路由：
+
+```python
+    @property
+    def selectors(self) -> Dict[str, Any]:
+        platform = self.get('platform', 'xiaohongshu')
+        path = f"config/selectors/{platform}.yaml"
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                return yaml.safe_load(f) or {}
+        return self.get('selectors', {})  # 回退：未拆文件时用内联段
+
+    @property
+    def live_url(self) -> str:
+        platform = self.get('platform', 'xiaohongshu')
+        return self.get(f'live.{platform}.url') or self.get('live.url')
+```
+
+（`config_loader.py` 顶部已有 `import os`/`import yaml`；Task 11 的 `stream_key` 若在本步之后添加，直接写进平台文件。）
+
+- [ ] **Step 4: 全量回归 + Commit**
 
 ```bash
 uv run pytest -v
 uv run python -c "import main"
-git add README.md config/config.yaml.example
-git commit -m "docs: document workbench features and config"
+git add README.md config/config.yaml.example config/selectors/ src/config_loader.py
+git commit -m "refactor: per-platform selectors routing for multi-platform readiness"
 ```
 
 ---
@@ -1712,13 +1796,13 @@ git commit -m "docs: document workbench features and config"
 ### Task 14: ReplayDriver —— 假弹幕驱动（L1 验收地基）
 
 **Files:**
-- Create: `src/replay_driver.py`、`tests/replay/hot_question.yaml`
-- Modify: `src/main.py`、`config/config.yaml`、`.gitignore`
+- Create: `src/replay_driver.py`、`src/driver.py`、`tests/replay/hot_question.yaml`
+- Modify: `main.py`、`src/comment_listener.py`、`config/config.yaml`、`.gitignore`
 - Test: `tests/test_replay_driver.py`
 
 **Interfaces:**
 - Consumes: 与 `CommentListener` 相同接口：`set_callback(cb)` / `await setup_bridge()` / `await inject_script() -> bool` / `await is_active() -> bool`，额外 `stop()` / `wait_finished()`
-- Produces: 配置键 `driver: real | replay`（默认 real，零影响）；`AssistantApp(config_path: str | None = None)` 支持 UAT 临时配置；Task 15 的 replay 验收依赖本任务
+- Produces: 配置键 `driver: real | replay`（默认 real，零影响）；`AssistantApp(config_path: str | None = None)` 支持 UAT 临时配置；`src/driver.py` 的 `CommentDriver` Protocol（main 只依赖协议，未来 TikTok websocket 驱动作为第三实现，架构评审 M1）；Task 15 的 replay 验收依赖本任务
 
 - [ ] **Step 1: 写回放剧本**
 
@@ -1855,6 +1939,33 @@ class ReplayDriver:
         self.logger.info("🎬 replay 剧本播放完毕")
 ```
 
+同 Step 新建 `src/driver.py`（驱动统一接口，架构评审 M1：消灭鸭子类型，main 只依赖协议）：
+
+```python
+from typing import Protocol, runtime_checkable
+
+
+@runtime_checkable
+class CommentDriver(Protocol):
+    """弹幕驱动统一接口：真实浏览器监听、replay 回放、未来的 TikTok websocket
+    驱动都实现它；main.py 只依赖此协议（DIP），平台差异不外溢。"""
+
+    def set_callback(self, callback) -> None: ...
+    async def setup_bridge(self) -> bool: ...
+    async def inject_script(self) -> bool: ...
+    async def is_active(self) -> bool: ...
+    async def stop(self) -> None: ...
+```
+
+并给 `src/comment_listener.py` 的 CommentListener 补 no-op `stop()`（接口对齐，main 不再用 hasattr 探测）：
+
+```python
+    async def stop(self):
+        """接口一致性：真实浏览器驱动无需清理动作。"""
+```
+
+（`main.py` 可选：`self.listener` 注解为 `CommentDriver | None`。）
+
 - [ ] **Step 5: main.py 接线（三处）**
 
 ① `AssistantApp.__init__` 改签名并接驱动：
@@ -1897,7 +2008,8 @@ listener 构造改为：
 
 ```python
         if self.config.get('driver', 'real') == 'replay':
-            await self.listener.wait_finished()
+            await self.listener.inject_script()   # 首次播放在这里触发（评审 B1：
+            await self.listener.wait_finished()   #  monitor 不再被调度，必须在此显式触发）
         else:
             await asyncio.gather(
                 self._report_metrics(),
@@ -1905,11 +2017,12 @@ listener 构造改为：
             )
 ```
 
+（`_monitor_and_reinject` 开头的 replay early-return 保留作防御，但不再是触发点。）
+
 ③ `finally:` 块最前面加：
 
 ```python
-            if hasattr(self.listener, 'stop'):
-                await self.listener.stop()
+            await self.listener.stop()   # 两个驱动都实现了 stop（CommentDriver Protocol）
 ```
 
 - [ ] **Step 6: config.yaml 加配置段 + gitignore**
@@ -1932,8 +2045,8 @@ Expected: 全绿；replay 模式下不启动浏览器、播完自动退出生成
 - [ ] **Step 8: Commit**
 
 ```bash
-git add src/replay_driver.py src/main.py tests/ config/config.yaml .gitignore
-git commit -m "feat: replay driver for browser-free acceptance runs"
+git add src/driver.py src/replay_driver.py src/comment_listener.py main.py tests/ config/config.yaml.example .gitignore
+git commit -m "feat: replay driver + CommentDriver protocol for browser-free acceptance"
 ```
 
 ---
@@ -2015,8 +2128,10 @@ def cmd_preflight(args):
 
     # 3. overlay 端口
     port = int((cfg.get("overlay", {}) or {}).get("port", 8787))
-    in_use = port_open(port)
-    check("overlay 端口", not in_use or in_use, f"port {port} " + ("被占用(若捧哏在跑则正常)" if in_use else "空闲"))
+    if port_open(port):
+        skip("overlay 端口", f"port {port} 被占用（捧哏运行中则正常）")
+    else:
+        check("overlay 端口", True, f"port {port} 空闲")
 
     # 4. TTS 合成（走网络，可 --skip-tts）
     if args.skip_tts:
@@ -2083,14 +2198,29 @@ def cmd_replay(args):
         os.remove(db_path)
     for f in glob.glob("logs/uat_tts.log"):
         os.remove(f)
+    if args.seed_returning:  # AC5：预置历史场次，让剧本里的"常客小林"成为回头客
+        conn = sqlite3.connect(db_path)
+        t = time.time()
+        s0 = conn.execute(
+            "INSERT INTO sessions(started_at, ended_at, platform) VALUES (?,?,?)",
+            (t - 86400, t - 86000, "xiaohongshu")).lastrowid
+        conn.execute(
+            "INSERT INTO viewer_sessions(platform, user, session_id) VALUES (?,?,?)",
+            ("xiaohongshu", "常客小林", s0))
+        conn.execute(
+            "INSERT INTO viewers(platform, user, first_seen, last_seen, total_comments) "
+            "VALUES (?,?,?,?,1)", ("xiaohongshu", "常客小林", t - 86400, t - 86000))
+        conn.commit()
+        conn.close()
 
     uat_cfg = dict(base)
     uat_cfg.update({
         "driver": "replay",
         "storage": {"db_path": db_path},
-        "tts": {**(base.get("tts") or {}), "enabled": True, "dry_run": True,
-                 "dry_log": "logs/uat_tts.log", "min_interval": 0.5},
-        "overlay": {**(base.get("overlay") or {}), "enabled": True, "port": port},
+        "tts": {**(base.get("tts") or {}), "enabled": not args.no_tts,
+                 "dry_run": True, "dry_log": "logs/uat_tts.log", "min_interval": 0.5},
+        "overlay": {**(base.get("overlay") or {}), "enabled": not args.no_overlay,
+                     "port": port},
         "replay": {"script_path": scenario, "speed": speed},
         "behavior": {**(base.get("behavior") or {}), "test_mode": True},
     })
@@ -2102,15 +2232,21 @@ def cmd_replay(args):
 
     with open(scenario, encoding="utf-8") as f:
         script = yaml.safe_load(f)["comments"]
-    expect_seconds = max(c.get("delay", 0) for c in script) / speed + 15
+    # 注意：不预先固定等待总时长 —— replay 播完后 app 会自行退出并关停 overlay，
+    # overlay 状态查询必须用轮询在 task 存活期间完成（评审 B2）
 
     async def run_all():
         task = asyncio.create_task(app.run())
-        await asyncio.sleep(expect_seconds)
-        state = json.loads(urllib.request.urlopen(
-            f"http://127.0.0.1:{port}/api/state").read())
+        await asyncio.sleep(max(c.get('delay', 0) for c in script) / speed + 3)
+        state = None
+        while state is None and not task.done():  # 轮询：app 存活期间取状态
+            try:
+                state = json.loads(urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/state", timeout=2).read())
+            except Exception:
+                await asyncio.sleep(0.3)
         await task
-        return state
+        return state or {}
 
     state = asyncio.run(run_all())
     time.sleep(1)  # 等 finally 里的报告落盘
@@ -2123,6 +2259,12 @@ def cmd_replay(args):
     tts_lines = open("logs/uat_tts.log", encoding="utf-8").read() \
         if os.path.exists("logs/uat_tts.log") else ""
     check("AC3 热点播报", "已经有 2 个人在问" in tts_lines, tts_lines.strip()[:80])
+    if args.seed_returning:
+        check("AC5 老朋友播报",
+              "老朋友来了" in tts_lines and "常客小林" in tts_lines,
+              f"含常客小林: {'常客小林' in tts_lines}")
+    if args.no_tts:
+        check("AC4 TTS 禁用隔离", tts_lines == "")
 
     hot = state.get("hot", [])
     ok = hot and hot[0]["text"] == "这个多少钱" and hot[0]["count"] >= 2
@@ -2166,6 +2308,9 @@ def main():
     p1.add_argument("--skip-tts", action="store_true")
     p2 = sub.add_parser("replay", help="L1 回放验收")
     p2.add_argument("--scenario", default="tests/replay/hot_question.yaml")
+    p2.add_argument("--no-overlay", action="store_true", help="AC4：禁用 overlay 验证隔离")
+    p2.add_argument("--no-tts", action="store_true", help="AC4：禁用 TTS 验证隔离")
+    p2.add_argument("--seed-returning", action="store_true", help="AC5：预置历史场次")
     sub.add_parser("live-watch", help="L3 日志分析")
     args = parser.parse_args()
     {"preflight": cmd_preflight, "replay": cmd_replay,
@@ -2178,8 +2323,9 @@ if __name__ == "__main__":
 
 - [ ] **Step 2: 跑 L1 验收**
 
-Run: `uv run uat.py replay`
-Expected: 全部 ✅，exit code 0（AC3/4/7/9 覆盖；AC5 需两个场次，先由 test_store.py 在 L0 覆盖）
+Run: `uv run uat.py replay` → 全部 ✅，exit 0（覆盖 AC3/4/7/9）
+Run: `uv run uat.py replay --seed-returning` → AC5 也 ✅
+Run: `uv run uat.py replay --no-tts --no-overlay` → AC4 隔离 ✅（入库数不变、无 TTS 输出）
 
 - [ ] **Step 3: 跑 preflight**
 
@@ -2209,3 +2355,22 @@ git commit -m "feat: agent acceptance cli (preflight/replay/live-watch)"
 - Spec 覆盖：§5.3 表格 6 行 → Task 8/9（TTS）、6/7（overlay）、2/3/5（观众档案）、0/10/11（浏览器+一键开播）、12（报告）、TikTok 行明确排除；AC1-AC9 全部映射到任务与验证层 ✅
 - 类型一致性：`add()` 返回 `{"text","count"}` 与 Task 5/7 消费一致；`note_viewer_presence` 返回字段与 Task 5 模板字符串一致；`OverlayServer(config.get('overlay',{}), get_state)` 与 `create_app` 测试一致；`TTSService` dry_run 与 uat.py 断言的 `logs/uat_tts.log` 一致；ReplayDriver 接口与 CommentListener 消费点（set_callback/setup_bridge/inject_script/is_active）一致 ✅
 - 已知风险：① overlay/TTS 的真实体验（朗读频率、OBS 音频路由）需要一场真实直播校准，阈值已做成可调；② replay 模式下 sender 无真实页面，回复发送会静默失败（MessageSender 内部已捕获），L1 只断言入库/TTS/overlay/报告，不断言发送；③ 选择器存活检查依赖真实登录态，属于 L2，首次需人工登录一次触发 AC1
+
+## Revision v2（2026-09-04 subagent 三方评审修订）
+
+评审方：researcher（技术依赖 10 项核实：8 证实 / 1 部分 / 1 证伪）、reviewer#arch（SOLID/TikTok 扩展性）、reviewer#plan（可执行性）。全部 blocker/major 已修入本版：
+
+- **Blocker×6**：Task14 replay 首次 inject 触发点缺失（monitor 不再被调度）；Task15 overlay 查询晚于 app 退出（改轮询）；Task12 报告文案与断言不一致；Task8 注入 player 从未生效（iscoroutine 分支）；Task6 TestClient 需 async with；Task10 测试缺 import
+- **Major×7**：main.py 路径纠正（根目录非 src/）；config.yaml 被 gitignore，改提交 example；Task3 插入锚点后移到 is_host 行；AC4 落地为 --no-tts/--no-overlay 验收；AC5 落地为 --seed-returning；Task11 replay 守卫；Windows SoundPlayer 不支持 MP3（统一 ffplay）
+- **架构（SOLID/TikTok 前置）**：Store 主键加 platform 维度（B1，免将来建表迁移）；CommentDriver Protocol（M1，消灭鸭子类型）；selectors 平台化路由（M2，Task 13）；播报模板/persona 外置配置（M3）；normalize_fn 可注入（m4，为英文聚类留口）
+- **依赖核实结论**：attach 模式/Chrome 136 独立 profile 强制/CDP close 仅断开/SQLite UPSERT/`open --args` 传参全部证实可用；edge-tts 活跃维护但锁 `>=7.2`；`get_event_loop` → `asyncio.to_thread`
+
+## 明确推迟清单（TikTok 接入时再做，现在勿做）
+
+1. PlatformAdapter 平台抽象类层级（Protocol + selectors 路由 + 文案外置已是全部便宜前置项）
+2. `MessageSender.send_mode: auto|suggest`（TikTok 合规保险丝；现在做会伤害小红书核心价值）
+3. 语言检测、电商 prompt 模板、商品事实表注入（persona/模板外置后均为纯配置改动）
+4. TikTokLive websocket 驱动（CommentDriver 第三实现，落地即可，main 零改动）
+5. 跨平台 viewer 身份归一（platform 复合主键已防数据混淆）
+6. Store/Aggregator/TTS/Overlay/Report 的平台子类（这些组件本就平台无关；平台差异只在 driver、selectors 文件、文案配置三处）
+7. ConfigLoader 依赖注入框架（个人工具，直接依赖具体类足够）
