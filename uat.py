@@ -1,0 +1,267 @@
+"""Agent 验收入口。
+uv run uat.py preflight          # L2：配置/端口/TTS/选择器体检
+uv run uat.py replay             # L1：回放全链路断言
+uv run uat.py live-watch         # L3：真实开播后的日志分析
+"""
+import argparse
+import asyncio
+import glob
+import json
+import os
+import re
+import socket
+import sqlite3
+import sys
+import time
+import urllib.request
+
+import yaml
+
+RESULTS = []
+
+
+def check(name: str, ok: bool, detail: str = ""):
+    RESULTS.append((name, ok, detail))
+    flag = "✅" if ok else "❌"
+    print(f"{flag} {name}  {detail}")
+
+
+def skip(name: str, detail: str = ""):
+    RESULTS.append((name, None, detail))
+    print(f"⏭️  {name}  {detail}")
+
+
+def port_open(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.3)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def load_config(path: str = "config/config.yaml") -> dict:
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def cmd_preflight(args):
+    cfg = load_config()
+    import tempfile
+
+    # 1. AI key
+    key = os.getenv("AI_API_KEY") or (cfg.get("ai", {}) or {}).get("api_key")
+    check("AI API key", bool(key), "环境变量 AI_API_KEY 或 config ai.api_key")
+
+    # 2. db 目录可写
+    db_path = (cfg.get("storage", {}) or {}).get("db_path", "data/penggen.db")
+    try:
+        os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
+        with open(db_path, "a"):
+            pass
+        check("存储可写", True, db_path)
+    except OSError as e:
+        check("存储可写", False, str(e))
+
+    # 3. overlay 端口
+    port = int((cfg.get("overlay", {}) or {}).get("port", 8787))
+    if port_open(port):
+        skip("overlay 端口", f"port {port} 被占用（捧哏运行中则正常）")
+    else:
+        check("overlay 端口", True, f"port {port} 空闲")
+
+    # 4. TTS 合成（走网络，可 --skip-tts）
+    if args.skip_tts:
+        skip("TTS 合成", "--skip-tts")
+    else:
+        async def _tts():
+            import edge_tts
+            voice = ((cfg.get("tts", {}) or {}).get("voice", "zh-CN-XiaoxiaoNeural"))
+            path = os.path.join(tempfile.gettempdir(), "uat_tts.mp3")
+            await edge_tts.Communicate("验收测试", voice).save(path)
+            return os.path.getsize(path)
+        try:
+            size = asyncio.run(_tts())
+            check("TTS 合成", size > 1024, f"mp3 {size} bytes")
+        except Exception as e:
+            check("TTS 合成", False, str(e))
+
+    # 5. 选择器存活（仅 attach 且 Chrome 在跑时可测，AC1 相关）
+    browser = cfg.get("browser", {}) or {}
+    if browser.get("mode") == "attach" and port_open(int(browser.get("cdp_port", 9222))):
+        async def _selectors():
+            from playwright.async_api import async_playwright
+            pw = await async_playwright().start()
+            browser_cdp = await pw.chromium.connect_over_cdp(
+                f"http://127.0.0.1:{browser.get('cdp_port', 9222)}")
+            ctx = browser_cdp.contexts[0]
+            page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+            await page.goto(cfg["live"]["url"])
+            found = {}
+            for name, sel in (cfg.get("selectors", {}) or {}).items():
+                try:
+                    found[name] = await page.locator(sel).count() > 0
+                except Exception:
+                    found[name] = False
+            await pw.stop()
+            return found
+        found = asyncio.run(_selectors())
+        bad = [k for k, v in found.items() if not v]
+        check("控制台选择器存活", not bad, f"失效: {bad}" if bad else "全部命中")
+    else:
+        skip("控制台选择器存活", "仅 browser.mode=attach 且 Chrome 运行中可测")
+
+    # 6. 回放剧本合法
+    try:
+        with open((cfg.get("replay", {}) or {}).get("script_path",
+                  "tests/replay/hot_question.yaml"), encoding="utf-8") as f:
+            n = len(yaml.safe_load(f)["comments"])
+        check("回放剧本", n >= 3, f"{n} 条评论")
+    except Exception as e:
+        check("回放剧本", False, str(e))
+
+    failed = [r for r in RESULTS if r[1] is False]
+    print(f"\n结果: {len(RESULTS) - len(failed)} 通过 / {len(failed)} 失败")
+    sys.exit(1 if failed else 0)
+
+
+def cmd_replay(args):
+    base = load_config()
+    scenario = args.scenario
+    speed = 20.0
+    port = 8899
+    db_path = "data/uat_replay.db"
+    if os.path.exists(db_path):
+        os.remove(db_path)
+    for f in glob.glob("logs/uat_tts.log"):
+        os.remove(f)
+    if args.seed_returning:  # AC5：预置历史场次，让剧本里的"常客小林"成为回头客
+        from src.store import Store
+        Store(db_path).close()  # 偏差修复：seed 前先建表（brief 原文在 Store 构造前
+        conn = sqlite3.connect(db_path)  # 直接 INSERT，fresh db 无 schema 必炸）
+        t = time.time()
+        s0 = conn.execute(
+            "INSERT INTO sessions(started_at, ended_at, platform) VALUES (?,?,?)",
+            (t - 86400, t - 86000, "xiaohongshu")).lastrowid
+        conn.execute(
+            "INSERT INTO viewer_sessions(platform, user, session_id) VALUES (?,?,?)",
+            ("xiaohongshu", "常客小林", s0))
+        conn.execute(
+            "INSERT INTO viewers(platform, user, first_seen, last_seen, total_comments) "
+            "VALUES (?,?,?,?,1)", ("xiaohongshu", "常客小林", t - 86400, t - 86000))
+        conn.commit()
+        conn.close()
+
+    uat_cfg = dict(base)
+    uat_cfg.update({
+        "driver": "replay",
+        "storage": {"db_path": db_path},
+        "tts": {**(base.get("tts") or {}), "enabled": not args.no_tts,
+                 "dry_run": True, "dry_log": "logs/uat_tts.log", "min_interval": 0.5},
+        "overlay": {**(base.get("overlay") or {}), "enabled": not args.no_overlay,
+                     "port": port},
+        "replay": {"script_path": scenario, "speed": speed},
+        "behavior": {**(base.get("behavior") or {}), "test_mode": True},
+    })
+    with open("config/uat.yaml", "w", encoding="utf-8") as f:
+        yaml.safe_dump(uat_cfg, f, allow_unicode=True)
+
+    from main import AssistantApp
+    app = AssistantApp("config/uat.yaml")
+
+    with open(scenario, encoding="utf-8") as f:
+        script = yaml.safe_load(f)["comments"]
+    # 注意：不预先固定等待总时长 —— replay 播完后 app 会自行退出并关停 overlay，
+    # overlay 状态查询必须用轮询在 task 存活期间完成（评审 B2）
+
+    async def run_all():
+        task = asyncio.create_task(app.run())
+        await asyncio.sleep(max(c.get('delay', 0) for c in script) / speed + 3)
+        state = None
+        # 偏差修复（对 brief 原文两处，证据见 task-15-report）：
+        # ① urlopen 是阻塞调用，不能直接跑在事件循环线程上——overlay 的 aiohttp
+        #   服务在同一个循环里，阻塞期间它永远得不到调度，每次查询必然超时
+        #   （独立复现：同 loop 内 urlopen 100% 超时，asyncio.to_thread 立即成功），
+        #   故移入工作线程（Revision v2 自己的机制选型：get_event_loop → to_thread）；
+        # ② 改为轮询到 app 退出为止、保留最后一次成功状态——首拍即停会在处理
+        #   节奏慢于 4.1s 首拍时（AI 网关慢/重试）抓到 count=1 的中间态。
+        while not task.done():  # 轮询：app 存活期间持续取状态
+            try:
+                resp = await asyncio.to_thread(
+                    lambda: urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/api/state", timeout=2).read())
+                state = json.loads(resp)
+            except Exception:
+                pass
+            await asyncio.sleep(0.3)
+        await task
+        return state or {}
+
+    state = asyncio.run(run_all())
+    time.sleep(1)  # 等 finally 里的报告落盘
+
+    # AC 断言
+    conn = sqlite3.connect(db_path)
+    n_comments = conn.execute("SELECT COUNT(*) FROM comments").fetchone()[0]
+    check("AC3/AC4 评论入库", n_comments == len(script), f"{n_comments}/{len(script)}")
+
+    tts_lines = open("logs/uat_tts.log", encoding="utf-8").read() \
+        if os.path.exists("logs/uat_tts.log") else ""
+    check("AC3 热点播报", "已经有 2 个人在问" in tts_lines, tts_lines.strip()[:80])
+    if args.seed_returning:
+        check("AC5 老朋友播报",
+              "老朋友来了" in tts_lines and "常客小林" in tts_lines,
+              f"含常客小林: {'常客小林' in tts_lines}")
+    if args.no_tts:
+        check("AC4 TTS 禁用隔离", tts_lines == "")
+
+    hot = state.get("hot", [])
+    ok = hot and hot[0]["text"] == "这个多少钱" and hot[0]["count"] >= 2
+    check("AC3 overlay 状态", bool(ok), json.dumps(hot, ensure_ascii=False)[:80])
+
+    reports = sorted(glob.glob("reports/session_*.md"))
+    check("AC7 报告生成", bool(reports), reports[-1] if reports else "无")
+    if reports:
+        text = open(reports[-1], encoding="utf-8").read()
+        check("AC9 数据边界声明", "数据边界" in text)
+    conn.close()
+
+    failed = [r for r in RESULTS if r[1] is False]
+    print(f"\nL1 验收: {len(RESULTS) - len(failed)} 通过 / {len(failed)} 失败")
+    sys.exit(1 if failed else 0)
+
+
+def cmd_live_watch(args):
+    log = "logs/assistant.log"
+    if not os.path.exists(log):
+        sys.exit("找不到日志文件")
+    text = open(log, encoding="utf-8", errors="ignore").read()
+    tail = text.rsplit("Session #", 1)[-1]  # 只看最近一场
+    counts = {
+        "评论入库": len(re.findall(r"New comment", tail)),
+        "AI 生成": len(re.findall(r"AI Success", tail)),
+        "发送成功": len(re.findall(r"Successfully sent", tail)),
+        "replay": len(re.findall(r"🎬 replay:", tail)),
+        "错误": len(re.findall(r"ERROR", tail)),
+    }
+    print("—— 最近一场统计 ——")
+    for k, v in counts.items():
+        print(f"{k}: {v}")
+    print("\n人工清单：① TTS 是否响 ② overlay 是否更新 ③ 回复是否得体 ④ 老朋友播报是否触发")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="捧哏 Agent 验收工具")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p1 = sub.add_parser("preflight", help="L2 体检")
+    p1.add_argument("--skip-tts", action="store_true")
+    p2 = sub.add_parser("replay", help="L1 回放验收")
+    p2.add_argument("--scenario", default="tests/replay/hot_question.yaml")
+    p2.add_argument("--no-overlay", action="store_true", help="AC4：禁用 overlay 验证隔离")
+    p2.add_argument("--no-tts", action="store_true", help="AC4：禁用 TTS 验证隔离")
+    p2.add_argument("--seed-returning", action="store_true", help="AC5：预置历史场次")
+    sub.add_parser("live-watch", help="L3 日志分析")
+    args = parser.parse_args()
+    {"preflight": cmd_preflight, "replay": cmd_replay,
+     "live-watch": cmd_live_watch}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()
