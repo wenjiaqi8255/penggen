@@ -11,6 +11,7 @@ from src.reply_generator import ReplyGenerator
 from src.message_sender import MessageSender
 from src.store import Store
 from src.aggregator import QuestionAggregator
+from src.overlay_server import OverlayServer
 from src.logger import setup_logger
 
 class AssistantApp:
@@ -47,6 +48,7 @@ class AssistantApp:
             hot_threshold=self.config.get('tts.hot_threshold', 2),
         )
         self.tts = None  # Task 9 填充
+        self.overlay = None
 
     async def _handle_new_comment(self, comment: dict):
         user = comment.get('user')
@@ -204,7 +206,22 @@ class AssistantApp:
                 self.logger.warning("⚠️ TEST MODE ACTIVE: Host comments will NOT be filtered.")
 
             self.logger.info("Assistant is now active and watching the page.")
-            
+
+            if self.config.get('overlay.enabled', False):
+                session_row = {"session_id": self.session_id}
+                self.overlay = OverlayServer(
+                    self.config.get('overlay', {}),
+                    get_state=lambda: {
+                        "hot": self.aggregator.snapshot(
+                            int(self.config.get('overlay.max_items', 5))),
+                        "session": session_row,
+                        "now": time.time(),
+                    },
+                )
+                await self.overlay.start()
+                port = self.config.get('overlay.port', 8787)
+                self.logger.info(f"🖥️ Overlay: http://127.0.0.1:{port}/overlay?max=5")
+
             # 3. Start background tasks
             # monitor_and_reinject will handle the initial injection as well
             await asyncio.gather(
@@ -220,6 +237,8 @@ class AssistantApp:
             if self.session_id is not None:
                 self.store.end_session(self.session_id)
             await self.browser_manager.stop()
+            if self.overlay:
+                await self.overlay.stop()
             self.store.close()
 
 if __name__ == "__main__":

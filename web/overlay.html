@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>观众在问</title>
+<style>
+  body { margin:0; background:rgba(0,0,0,0); font-family:-apple-system,"PingFang SC",sans-serif; }
+  body.dark { background:rgba(20,20,28,.75); }
+  .wrap { padding:12px; }
+  h1 { color:#fff; font-size:18px; margin:0 0 8px; opacity:.9; }
+  .card { display:flex; align-items:center; gap:8px; background:rgba(255,90,60,.85);
+          color:#fff; border-radius:10px; padding:8px 12px; margin-bottom:6px;
+          font-size:16px; }
+  .count { background:rgba(255,255,255,.25); border-radius:8px; padding:1px 8px;
+           font-weight:700; font-size:14px; flex-shrink:0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔥 观众在问</h1>
+  <div id="list"></div>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+if (params.get("theme") === "dark") document.body.classList.add("dark");
+const max = parseInt(params.get("max") || "5", 10);
+async function tick() {
+  try {
+    const r = await fetch("/api/state");
+    const data = await r.json();
+    const list = document.getElementById("list");
+    list.innerHTML = "";
+    (data.hot || []).slice(0, max).forEach(item => {
+      const div = document.createElement("div");
+      div.className = "card";
+      const c = document.createElement("span");
+      c.className = "count"; c.textContent = item.count;
+      const t = document.createElement("span"); t.textContent = item.text;
+      div.append(c, t); list.append(div);
+    });
+  } catch (e) { /* overlay 静默重试 */ }
+}
+tick(); setInterval(tick, 3000);
+</script>
+</body>
+</html>

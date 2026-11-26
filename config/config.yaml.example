@@ -57,3 +57,11 @@ logging:
   save_to_file: true
   file_path: "logs/assistant.log"
 
+# OBS Overlay（浏览器源）
+overlay:
+  enabled: true
+  port: 8787
+  max_items: 5
+  window_seconds: 300
+  template_path: "web/overlay.html"
+
