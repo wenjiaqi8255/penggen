@@ -59,9 +59,12 @@ class ConfigLoader:
             return default
 
     @property
+    def platform(self) -> str:
+        return self.get('platform', 'xiaohongshu')
+
+    @property
     def live_url(self) -> str:
-        platform = self.get('platform', 'xiaohongshu')
-        return self.get(f'live.{platform}.url') or self.get('live.url')
+        return self.get(f'live.{self.platform}.url') or self.get('live.url')
 
     @property
     def ai_config(self) -> Dict[str, Any]:
@@ -80,8 +83,7 @@ class ConfigLoader:
 
     @property
     def selectors(self) -> Dict[str, Any]:
-        platform = self.get('platform', 'xiaohongshu')
-        path = f"config/selectors/{platform}.yaml"
+        path = f"config/selectors/{self.platform}.yaml"
         if os.path.exists(path):
             with open(path, encoding='utf-8') as f:
                 return yaml.safe_load(f) or {}

@@ -1,0 +1,18 @@
+# TikTok 直播间选择器（来源：social_stream sources/tiktok.js 2026-11 活代码；
+# data-e2e 主锚点 + live-shared-ui 类名回退；calibrate 开播校准后修订）
+comments_container: '[data-e2e="live-chat-container"]'
+comments_container_fallbacks:
+  - '[data-e2e="chat-room"]'
+  - '[class*="DivChatRoomContent"]'
+  - '.live-shared-ui-chat-list-scrolling-list'
+comment_item: '[data-e2e="chat-message"]'
+user_span: '[data-e2e="message-owner-name"]'
+content_span: '[class*="-DivComment"]'
+composer: 'div[contenteditable="plaintext-only"][placeholder]'
+composer_fallbacks:
+  - 'div[contenteditable="plaintext-only"][maxlength]'
+  - '[data-e2e*="chat"] div[contenteditable]'
+  - '[contenteditable][placeholder]'
+composer_disabled: 'div[contenteditable="plaintext-only"][disabled][placeholder]'
+gift_row: "[class*='DivTopGiverContainer']"
+captcha_markers: "[id*='captcha'], iframe[src*='captcha'], iframe[src*='verify'], [data-e2e*='captcha']"

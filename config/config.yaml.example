@@ -1,13 +1,32 @@
 # 直播间配置
 live:
   url: "https://ark.xiaohongshu.com/live_center_control?room_id=你的直播间ID"
-  
+
+# ---- TikTok 平台示例（platform: tiktok 时启用）----
+# platform: tiktok
+# live:
+#   url: "https://www.tiktok.com/@你的handle/live"   # 或 Seller Center 中控台 URL
+#   leave_check_keyword: "/live"                     # 离开直播间判定关键词（替代 xhs 的 room_id=）
+# reply:
+#   fallbacks:
+#     tiktok:
+#       - "Thanks for hanging out! The host will reply shortly."
+#       - "Thanks for watching!"
+#     xiaohongshu:
+#       - "主播正在专心学习，稍后回复你哦～"
+#       - "感谢关注！"
+# behavior:
+#   send_mode: suggest   # tiktok 批次只实现 suggest（AI 填入、人工发送）
+# 注意：公屏热指令 [status]/[prompt]/[reset] 在 TikTok 上内容对观众可见——
+# 文档与 README 需标注；本地化控制留后续批次
+
 # 浏览器接入方式
 browser:
   mode: "persistent"       # attach(连常驻Chrome,配合launch.py) | persistent(自带profile) | own(旧行为)
   cdp_port: 9222
   chrome_profile: "~/.penggen/chrome-profile"
   login_check_selector: '[class*="avatar" i]' # 控制台已登录标识（surface 实测发现，命中头像元素）
+  # tiktok 平台无此需求（不依赖登录检测选择器）
   login_prompt: ""         # 登录提示文案；留空用默认（TikTok 接入时改配置不改代码）
 
 # AI 配置（统一 AI 网关，OpenAI 协议）
