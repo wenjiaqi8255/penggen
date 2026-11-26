@@ -52,15 +52,18 @@ class AssistantApp:
         )
         self.tts = None  # Task 9 填充
         self.overlay = None
+        self.platform = self.config.get('platform', 'xiaohongshu')
 
     async def _handle_new_comment(self, comment: dict):
         user = comment.get('user')
         content = comment.get('content', '').strip()
         is_host = comment.get('is_host', False)
 
-        self.store.record_comment(self.session_id, user, content, is_host, time.time())
+        self.store.record_comment(self.session_id, user, content, is_host,
+                                  time.time(), platform=self.platform)
 
-        presence = self.store.note_viewer_presence(user, self.session_id, time.time())
+        presence = self.store.note_viewer_presence(user, self.session_id,
+                                                   time.time(), platform=self.platform)
         if presence and self.tts:
             tpl = self.config.get('tts.templates.returning',
                                   '老朋友来了，{user} 已经来过 {n} 次啦')
@@ -174,7 +177,8 @@ class AssistantApp:
                 current_url = self.browser_manager.page.url
                 
                 # Check if we wandered off the target page
-                if "room_id=" in target_url and "room_id=" not in current_url:
+                keyword = self.config.get('live.leave_check_keyword', 'room_id=')
+                if keyword in target_url and keyword not in current_url:
                     if current_url != last_url:
                         self.logger.warning(f"⚠️ Detected navigation away from live room! Current URL: {current_url}")
                         self.logger.warning("Please navigate back to the live control page if the assistant stops working.")
@@ -203,7 +207,7 @@ class AssistantApp:
             else:
                 await self.browser_manager.start()
 
-            self.session_id = self.store.start_session()
+            self.session_id = self.store.start_session(platform=self.platform)
             self.logger.info(f"🗂️ Session #{self.session_id} started.")
             
             # 2. Initialize components
