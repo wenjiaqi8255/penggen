@@ -45,6 +45,9 @@ class TTSService:
         if self.enabled and self._task is None:
             self._task = asyncio.create_task(self._worker())
 
+    def is_busy(self):
+        return self._task is not None
+
     async def stop(self):
         if self._task:
             await self._queue.put(None)

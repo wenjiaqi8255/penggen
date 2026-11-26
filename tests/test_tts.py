@@ -42,3 +42,15 @@ async def test_dry_run_writes_log(tmp_path):
     await asyncio.sleep(0.3)
     await tts.stop()
     assert "干跑一条" in log.read_text(encoding="utf-8")
+
+async def test_is_busy_reflects_worker_state():
+    disabled = TTSService({"enabled": False})
+    assert disabled.is_busy() is False
+
+    tts = TTSService({"enabled": True, "dry_run": True, "min_interval": 0})
+    assert tts.is_busy() is False
+    await tts.start()
+    tts.speak("忙")
+    assert tts.is_busy() is True
+    await tts.stop()
+    assert tts.is_busy() is False
