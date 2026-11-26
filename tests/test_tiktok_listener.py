@@ -374,9 +374,9 @@ async def test_health_silent_5min(tmp_path, monkeypatch, tiktok_listener):
             }""")
         await asyncio.sleep(1.5)
         assert (await tiktok_listener.health())["diag"] == "silent-5min"
-        # 静默重启后监听仍收新消息
+        # 静默重启后监听仍收新消息（1.5s 保证 diag 复位断言覆盖 ≥1 次 healthPass tick）
         await _push_message(page, 2, "post_silent", "still listening", with_fiber_id="m-s2")
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(1.5)
         assert len(seen) == 2
         assert seen[1]["user"] == "post_silent"
         assert (await tiktok_listener.health())["diag"] is None
