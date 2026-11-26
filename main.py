@@ -234,14 +234,23 @@ class AssistantApp:
                         "now": time.time(),
                     },
                 )
-                await self.overlay.start()
-                port = self.config.get('overlay.port', 8787)
-                self.logger.info(f"🖥️ Overlay: http://127.0.0.1:{port}/overlay?max=5")
+                # 直播中零操作铁律：sidecar 启动失败只降级该组件，不拖垮监听主链
+                try:
+                    await self.overlay.start()
+                    port = self.config.get('overlay.port', 8787)
+                    self.logger.info(f"🖥️ Overlay: http://127.0.0.1:{port}/overlay?max=5")
+                except Exception as e:
+                    self.logger.warning(f"⚠️ Overlay 启动失败，直播继续（overlay 已停用）: {e}")
+                    self.overlay = None
 
             if self.config.get('tts.enabled', False):
                 self.tts = TTSService(self.config.get('tts', {}))
-                await self.tts.start()
-                self.logger.info("🔊 TTS enabled.")
+                try:
+                    await self.tts.start()
+                    self.logger.info("🔊 TTS enabled.")
+                except Exception as e:
+                    self.logger.warning(f"⚠️ TTS 启动失败，直播继续（TTS 已停用）: {e}")
+                    self.tts = None
 
             # 3. Start background tasks
             if self.config.get('driver', 'real') == 'replay':

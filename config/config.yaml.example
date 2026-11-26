@@ -50,7 +50,6 @@ selectors:
   content_span: 'span[style*="rgba(0, 0, 0, 0.85)"]'
   textarea: "textarea.d-text"
   send_button: 'button.d-button:has-text("发送")'
-  stream_key: ""   # 待真实开播时用 DevTools 找到推流码元素后填入
 
 # 日志配置
 logging:

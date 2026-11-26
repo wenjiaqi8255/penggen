@@ -17,6 +17,8 @@ import urllib.request
 
 import yaml
 
+from src.config_loader import ConfigLoader
+
 RESULTS = []
 
 
@@ -84,27 +86,35 @@ def cmd_preflight(args):
             check("TTS 合成", False, str(e))
 
     # 5. 选择器存活（仅 attach 且 Chrome 在跑时可测，AC1 相关）
+    #    走 ConfigLoader（live.{platform}.url → live.url 回退、selectors 平台文件优先），
+    #    保证体检的配置面与应用实际使用的一致；空值选择器跳过不判死
     browser = cfg.get("browser", {}) or {}
     if browser.get("mode") == "attach" and port_open(int(browser.get("cdp_port", 9222))):
-        async def _selectors():
-            from playwright.async_api import async_playwright
-            pw = await async_playwright().start()
-            browser_cdp = await pw.chromium.connect_over_cdp(
-                f"http://127.0.0.1:{browser.get('cdp_port', 9222)}")
-            ctx = browser_cdp.contexts[0]
-            page = ctx.pages[0] if ctx.pages else await ctx.new_page()
-            await page.goto(cfg["live"]["url"])
-            found = {}
-            for name, sel in (cfg.get("selectors", {}) or {}).items():
-                try:
-                    found[name] = await page.locator(sel).count() > 0
-                except Exception:
-                    found[name] = False
-            await pw.stop()
-            return found
-        found = asyncio.run(_selectors())
-        bad = [k for k, v in found.items() if not v]
-        check("控制台选择器存活", not bad, f"失效: {bad}" if bad else "全部命中")
+        loader = ConfigLoader()
+        if not loader.live_url:
+            check("控制台选择器存活", False,
+                  "live url 未配置（live.{platform}.url 或 live.url）")
+        else:
+            selectors = {k: v for k, v in (loader.selectors or {}).items() if v}
+            async def _selectors():
+                from playwright.async_api import async_playwright
+                pw = await async_playwright().start()
+                browser_cdp = await pw.chromium.connect_over_cdp(
+                    f"http://127.0.0.1:{browser.get('cdp_port', 9222)}")
+                ctx = browser_cdp.contexts[0]
+                page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+                await page.goto(loader.live_url)
+                found = {}
+                for name, sel in selectors.items():
+                    try:
+                        found[name] = await page.locator(sel).count() > 0
+                    except Exception:
+                        found[name] = False
+                await pw.stop()
+                return found
+            found = asyncio.run(_selectors())
+            bad = [k for k, v in found.items() if not v]
+            check("控制台选择器存活", not bad, f"失效: {bad}" if bad else "全部命中")
     else:
         skip("控制台选择器存活", "仅 browser.mode=attach 且 Chrome 运行中可测")
 
@@ -204,7 +214,12 @@ def cmd_replay(args):
 
     tts_lines = open("logs/uat_tts.log", encoding="utf-8").read() \
         if os.path.exists("logs/uat_tts.log") else ""
-    check("AC3 热点播报", "已经有 2 个人在问" in tts_lines, tts_lines.strip()[:80])
+    # --no-tts/--no-overlay 时对应组件已被禁用，相关 AC check 跳过而非失败
+    # （计划的 exit code 契约：非 0 = 有硬伤，主动禁用的组件不算硬伤）
+    if args.no_tts:
+        skip("AC3 热点播报", "SKIP (--no-tts 禁用)")
+    else:
+        check("AC3 热点播报", "已经有 2 个人在问" in tts_lines, tts_lines.strip()[:80])
     if args.seed_returning:
         check("AC5 老朋友播报",
               "老朋友来了" in tts_lines and "常客小林" in tts_lines,
@@ -212,9 +227,12 @@ def cmd_replay(args):
     if args.no_tts:
         check("AC4 TTS 禁用隔离", tts_lines == "")
 
-    hot = state.get("hot", [])
-    ok = hot and hot[0]["text"] == "这个多少钱" and hot[0]["count"] >= 2
-    check("AC3 overlay 状态", bool(ok), json.dumps(hot, ensure_ascii=False)[:80])
+    if args.no_overlay:
+        skip("AC3 overlay 状态", "SKIP (--no-overlay 禁用)")
+    else:
+        hot = state.get("hot", [])
+        ok = hot and hot[0]["text"] == "这个多少钱" and hot[0]["count"] >= 2
+        check("AC3 overlay 状态", bool(ok), json.dumps(hot, ensure_ascii=False)[:80])
 
     reports = sorted(glob.glob("reports/session_*.md"))
     check("AC7 报告生成", bool(reports), reports[-1] if reports else "无")
