@@ -14,6 +14,7 @@ class MessageSender:
         
         self.max_per_minute = config.get('behavior.max_replies_per_minute', 5)
         self.reply_delay = config.get('behavior.reply_delay', 1.5)
+        self.send_mode = config.get('behavior.send_mode', 'auto')
         self.reply_timestamps = []
         self.consecutive_failures = 0
 
@@ -34,6 +35,10 @@ class MessageSender:
 
         if not self._can_reply():
             return False
+
+        # suggest 模式：只填入 composer，由人工点击发送（tiktok 等 contenteditable 场景）
+        if self.send_mode == "suggest":
+            return await self._send_suggest(text)
 
         selectors = self.config.selectors
         try:
@@ -69,6 +74,79 @@ class MessageSender:
 
         except Exception as e:
             self.logger.error(f"Error during message sending: {e}")
+            self.consecutive_failures += 1
+            return False
+
+    async def _composer_contains(self, sel: str, text: str) -> bool:
+        """校验 composer 当前内容包含待填文本（textContent 验证）。"""
+        try:
+            content = await self.page.evaluate(
+                "sel => document.querySelector(sel)?.textContent ?? ''", sel)
+        except Exception as e:
+            self.logger.warning(f"Composer verify failed on {sel}: {e}")
+            return False
+        return text in (content or "")
+
+    async def _send_suggest(self, text: str) -> bool:
+        """建议模式：填入 contenteditable composer 即停，人工发送。
+
+        限频语义 = 填入频率上限（fill 成功计入 reply_timestamps）。
+        全程无 click send 按钮。
+        """
+        selectors = self.config.selectors
+        candidates = []
+        composer = selectors.get('composer')
+        if composer:
+            candidates.append(composer)
+        candidates.extend(selectors.get('composer_fallbacks') or [])
+
+        if not candidates:
+            self.logger.error("Suggest mode: no composer selector configured.")
+            self.consecutive_failures += 1
+            return False
+
+        try:
+            for sel in candidates:
+                try:
+                    if await self.page.locator(sel).count() <= 0:
+                        continue
+                except Exception as e:
+                    self.logger.warning(f"Composer locate failed on {sel}: {e}")
+                    continue
+
+                # 1. Fill composer（AI 填入，不触发任何发送）
+                try:
+                    await self.page.fill(sel, text)
+                except Exception as e:
+                    self.logger.warning(f"Composer fill rejected on {sel}: {e}")
+
+                # 2. Verify filled content
+                if await self._composer_contains(sel, text):
+                    self.reply_timestamps.append(time.time())
+                    self.consecutive_failures = 0
+                    self.logger.info(f"✅ Suggestion filled (waiting for human send): {text}")
+                    return True
+
+                # 3. Retry via keyboard: click to focus composer, then insert text
+                self.logger.warning(f"Composer verify failed on {sel}; retrying via keyboard insert")
+                try:
+                    await self.page.click(sel)  # 仅聚焦 composer，非发送按钮
+                    await self.page.keyboard.insert_text(text)
+                except Exception as e:
+                    self.logger.warning(f"Keyboard retry failed on {sel}: {e}")
+                    continue
+
+                if await self._composer_contains(sel, text):
+                    self.reply_timestamps.append(time.time())
+                    self.consecutive_failures = 0
+                    self.logger.info(f"✅ Suggestion filled via keyboard (waiting for human send): {text}")
+                    return True
+
+            self.logger.error("No composer accepted the suggestion; nothing sent.")
+            self.consecutive_failures += 1
+            return False
+        except Exception as e:
+            self.logger.error(f"Error during suggest filling: {e}")
             self.consecutive_failures += 1
             return False
 
