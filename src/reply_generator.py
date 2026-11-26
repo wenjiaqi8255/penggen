@@ -11,13 +11,13 @@ class ReplyGenerator:
                                   file_path=config.get('logging.file_path', 'logs/assistant.log'))
         
         ai_cfg = config.ai_config
-        base_url = ai_cfg.get('base_url', 'https://open.bigmodel.cn/api/paas/v4/')
+        base_url = ai_cfg.get('base_url', 'http://127.0.0.1:4000/v1')
         
         self.client = AsyncOpenAI(
             api_key=ai_cfg.get('api_key'),
             base_url=base_url
         )
-        self.model = ai_cfg.get('model', 'glm-4-flash')
+        self.model = ai_cfg.get('model', 'chat-default')
         self.max_tokens = ai_cfg.get('max_tokens', 100)
         self.temperature = ai_cfg.get('temperature', 0.7)
         self.runtime_instruction = "" # Additional dynamic instruction

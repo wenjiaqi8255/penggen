@@ -10,12 +10,13 @@ browser:
   login_check_selector: "" # 控制台已登录标识元素；真实开播时用 DevTools 找到后填入
   login_prompt: ""         # 登录提示文案；留空用默认（TikTok 接入时改配置不改代码）
 
-# AI 配置 (支持所有 OpenAI 兼容接口)
+# AI 配置（统一 AI 网关，OpenAI 协议）
 ai:
-  # SiliconFlow: https://api.siliconflow.com/v1
-  # Zhipu AI: https://open.bigmodel.cn/api/paas/v4/
-  base_url: "https://api.siliconflow.com/v1" 
-  model: "deepseek-ai/DeepSeek-V3"
+  # 模型只能用网关能力别名（chat-default / chat-think 等），不写真实模型名
+  # 本机运行前先开隧道：ssh -L 4000:127.0.0.1:4000 aliyun -N
+  # key 放 .env 的 AI_API_KEY（向网关管理员领 penggen 虚拟 key）
+  base_url: "http://127.0.0.1:4000/v1"
+  model: "chat-default"
   max_tokens: 100
   temperature: 0.7
 

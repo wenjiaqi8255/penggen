@@ -1,6 +1,6 @@
 # 小红书直播 AI 助手 —— 捧哏Penggen
 
-这是一个基于 Python 和 Playwright 的小红书直播间 AI 自动化助手。它能实时监听直播间评论，并通过 AI（智谱 GLM 或 SiliconFlow）生成回复自动发送。
+这是一个基于 Python 和 Playwright 的小红书直播间 AI 自动化助手。它能实时监听直播间评论，并通过统一 AI 网关生成回复自动发送。
 
 ## 核心特性
 
@@ -34,9 +34,14 @@ uv run playwright install chromium
 2. **核心配置**:
    修改 `config/config.yaml`:
    - `live.url`: 填入你的小红书直播控制台 URL（包含 `room_id`）。
-   - `ai.base_url`: AI 服务商的 API 地址（如 SiliconFlow 为 `https://api.siliconflow.com/v1`）。
-   - `ai.model`: 使用的模型名称。
+   - `ai.base_url`: 统一 AI 网关地址，默认 `http://127.0.0.1:4000/v1`（本机运行需先开隧道，见下）。
+   - `ai.model`: 网关能力别名（`chat-default` / `chat-think` 等），不要写真实模型名。
    - `host.name` 和 `host.status`: 描述主播身份和当前状态，帮助 AI 生成个性化回复。
+
+3. **开网关隧道**（本机运行时必须，网关不暴露公网）:
+   ```bash
+   ssh -L 4000:127.0.0.1:4000 aliyun -N
+   ```
 
 ### 4. 启动
 
@@ -62,18 +67,15 @@ uv run main.py
 
 ## 配置详解
 
-### 供应商配置 (AI Vendor)
+### AI 网关配置
 
-本项目支持任何兼容 OpenAI 接口规范的 API。你可以根据需要自由切换供应商：
+AI 调用统一走自建网关（LiteLLM，OpenAI 协议兼容），不再直连任何模型厂商：
 
-- **SiliconFlow (推荐)**: 
-  - `base_url`: `https://api.siliconflow.com/v1`
-  - `model`: 推荐使用 `deepseek-ai/DeepSeek-V3` 或类似。
-- **智谱 AI**:
-  - `base_url`: `https://open.bigmodel.cn/api/paas/v4/`
-  - `model`: `glm-4-flash`
+- `base_url`: `http://127.0.0.1:4000/v1`（本机，先开隧道）；服务器容器内为 `http://ai-gateway:4000/v1`
+- `model`: 只用网关能力别名——`chat-default`（默认对话）、`chat-think`（深度推理）等，背后由网关路由与回落
+- `AI_API_KEY`: 网关虚拟 key（按项目发放，`~/deploy/ai-gateway/virtual-keys.env` 登记处可查），不写进 git
 
-如果你有自己的 API 代理或私有化部署的模型，只需修改 `base_url` 即可。
+用量与预算在网关后台（`ssh -L 4000:127.0.0.1:4000 aliyun` 后开 `http://127.0.0.1:4000/ui`）按 key 查看。
 
 ## 项目结构
 
