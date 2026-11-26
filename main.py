@@ -53,6 +53,7 @@ class AssistantApp:
         self.tts = None  # Task 9 填充
         self.overlay = None
         self.platform = self.config.get('platform', 'xiaohongshu')
+        self._last_diag = None
 
     async def _handle_new_comment(self, comment: dict):
         user = comment.get('user')
@@ -185,14 +186,26 @@ class AssistantApp:
                         last_url = current_url
                 
                 # Check listener status
-                is_active = await self.listener.is_active()
-                if not is_active:
-                    self.logger.debug("Listener not active. Attempting (re)injection...")
-                    success = await self.listener.inject_script()
-                    if success:
-                        self.logger.info("✅ Listener (re)injected successfully.")
+                if self.platform == "tiktok":
+                    health = await self.listener.health()
+                    diag = health.get("diag")
+                    if diag in ("captcha", "login-wall", "composer-disabled"):
+                        if self._last_diag != diag:
+                            self.logger.warning(f"⚠️ TikTok 监听诊断: {diag} —— 暂停重注入，请人工处理")
+                            self._last_diag = diag
                     else:
-                        self.logger.debug("Injection attempt failed (page might be loading).")
+                        self._last_diag = None
+                        if not health.get("active"):
+                            await self.listener.inject_script()
+                else:
+                    is_active = await self.listener.is_active()
+                    if not is_active:
+                        self.logger.debug("Listener not active. Attempting (re)injection...")
+                        success = await self.listener.inject_script()
+                        if success:
+                            self.logger.info("✅ Listener (re)injected successfully.")
+                        else:
+                            self.logger.debug("Injection attempt failed (page might be loading).")
                 
                 await asyncio.sleep(3) # Check every 3 seconds
             except Exception as e:
