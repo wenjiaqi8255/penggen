@@ -34,7 +34,9 @@
 
 ## 3. 架构决策
 
-**方案 A：config 驱动的平台分支**。不引入接口抽象。理由：改动最小、与 workbench 冲突面最小；`CommentDriver` 抽象仍归 workbench 计划，第二批 TikTokLive 届时落位为第三驱动。备选方案 B（提前抽象）已否——两条线并行改主链路，且第二批是否做取决于实测。
+**方案 A：config 驱动的平台分支**。理由：改动最小、与 workbench 冲突面最小。备选方案 B（提前抽象）已否——两条线并行改主链路，且第二批是否做取决于实测。
+
+**实现形态（2026-11-26 顺序讨论后修订）**：开发顺序定为 workbench 收尾先行，`driver.py`（CommentDriver Protocol）在 workbench 内前置落地。因此**本批的 tiktok 监听/发送实现直接按 CommentDriver 接口编写**（接口现成，无需本批新造抽象）；config 平台分支仍按 §4/§5 承担选择器/prompt/降级回复的差异化。若届时 driver.py 未按序落地，回退为纯 config 分支形态（原方案 A）。
 
 ## 4. 配置结构
 
@@ -125,7 +127,13 @@ selectors 整套换 `data-e2e` 锚点为主、`live-shared-ui-*` 类名回退（
 
 ## 12. 与 workbench 的协调
 
-第一批不新增组件文件，与 workbench 未完成任务（aggregator/overlay_server/tts_service/driver/launcher）**无文件交集**。`main.py` 仅两处小改（URL 判断 + store 传参），若 workbench 先动 `main.py` 则 rebase。实现顺序建议：workbench 收尾 → 第一批；如需并行，以本节文件清单为冲突边界。
+**开发顺序（2026-11-26 已定）**：
+1. ~~收尾工作区~~（已完成：网关迁移、计划修订、调研文档分别提交）
+2. workbench 收尾（`driver.py` 前置于 main.py 接线落地）
+3. 本批 TikTok 第一批（按 CommentDriver 接口实现，见 §3）
+4. 账号/网络就绪 → L2 实测（与 workbench 的 L3 真场彩排互不依赖，谁先就绪跑谁）
+
+本批不再触碰 `main.py` 主链路的 workbench 接线段；两处小改（URL 判断、store 传参）在 workbench 接线完成后进行，避免同段二次修改。
 
 ## 13. 后续阶段
 
