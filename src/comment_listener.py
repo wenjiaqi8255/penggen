@@ -129,6 +129,9 @@ class CommentListener:
         except:
             return False
 
+    async def stop(self):
+        """接口一致性：真实浏览器驱动无需清理动作。"""
+
     async def _on_js_comment(self, comment_data: dict):
         if self.callback:
             await self.callback(comment_data)

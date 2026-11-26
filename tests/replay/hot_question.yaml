@@ -1,0 +1,7 @@
+comments:
+  - {delay: 0,  user: "小号A",   content: "这个多少钱"}
+  - {delay: 6,  user: "小号B",   content: "这个多少钱啊"}
+  - {delay: 9,  user: "小号C",   content: "主播好可爱"}
+  - {delay: 12, user: "常客小林", content: "又来啦"}
+  - {delay: 16, user: "小号A",   content: "什么时候发货"}
+  - {delay: 22, user: "温小乐",  content: "[status] 正在讲解新品", is_host: true}

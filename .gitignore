@@ -35,4 +35,5 @@ reports/
 
 # Config file (remove from VCS, keep example)
 config/config.yaml
+config/uat.yaml
 

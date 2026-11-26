@@ -7,6 +7,8 @@ from src.config_loader import ConfigLoader
 from src.browser_manager import BrowserManager
 from src.comment_processor import CommentProcessor
 from src.comment_listener import CommentListener
+from src.driver import CommentDriver
+from src.replay_driver import ReplayDriver
 from src.reply_generator import ReplyGenerator
 from src.message_sender import MessageSender
 from src.store import Store
@@ -16,8 +18,8 @@ from src.tts_service import TTSService
 from src.logger import setup_logger
 
 class AssistantApp:
-    def __init__(self):
-        self.config = ConfigLoader()
+    def __init__(self, config_path: str | None = None):
+        self.config = ConfigLoader(config_path) if config_path else ConfigLoader()
         self.logger = setup_logger("Main", 
                                   level=self.config.get('logging.level', 'INFO'),
                                   file_path=self.config.get('logging.file_path', 'logs/assistant.log'))
@@ -26,7 +28,7 @@ class AssistantApp:
         self.processor = CommentProcessor(self.config)
         self.reply_gen = ReplyGenerator(self.config)
         self.sender = None
-        self.listener = None
+        self.listener: CommentDriver | None = None
 
         self.store = Store(self.config.get('storage.db_path', 'data/penggen.db'))
         self.session_id = None  # run() 时创建
@@ -158,9 +160,12 @@ class AssistantApp:
         Background task to monitor page URL and listener status.
         Ensures the script stays active even after redirects or reloads.
         """
+        if self.config.get('driver', 'real') == 'replay':
+            await self.listener.inject_script()  # 只触发一次播放
+            return
+
         target_url = self.config.live_url
         last_url = ""
-        
         while True:
             try:
                 if self.browser_manager.page.is_closed():
@@ -193,14 +198,21 @@ class AssistantApp:
     async def run(self):
         try:
             # 1. Start browser and wait for login
-            await self.browser_manager.start()
+            if self.config.get('driver', 'real') == 'replay':
+                self.logger.info("🎬 Replay 模式：跳过浏览器启动")
+            else:
+                await self.browser_manager.start()
 
             self.session_id = self.store.start_session()
             self.logger.info(f"🗂️ Session #{self.session_id} started.")
             
             # 2. Initialize components
             self.sender = MessageSender(self.browser_manager.page, self.config)
-            self.listener = CommentListener(self.browser_manager.page, self.config, self.processor)
+            if self.config.get('driver', 'real') == 'replay':
+                self.listener = ReplayDriver(self.config)
+            else:
+                self.listener = CommentListener(self.browser_manager.page,
+                                                self.config, self.processor)
             self.listener.set_callback(self._handle_new_comment)
             
             # Initial setup
@@ -232,17 +244,23 @@ class AssistantApp:
                 self.logger.info("🔊 TTS enabled.")
 
             # 3. Start background tasks
-            # monitor_and_reinject will handle the initial injection as well
-            await asyncio.gather(
-                self._report_metrics(),
-                self._monitor_and_reinject()
-            )
+            if self.config.get('driver', 'real') == 'replay':
+                await self.listener.inject_script()   # 首次播放在这里触发（评审 B1：
+                await self.listener.wait_finished()   #  monitor 不再被调度，必须在此显式触发）
+            else:
+                # monitor_and_reinject will handle the initial injection as well
+                await asyncio.gather(
+                    self._report_metrics(),
+                    self._monitor_and_reinject()
+                )
             
         except KeyboardInterrupt:
             self.logger.info("Shutting down assistant...")
         except Exception as e:
             self.logger.exception(f"Fatal error in assistant: {e}")
         finally:
+            if self.listener:
+                await self.listener.stop()   # 两个驱动都实现了 stop（CommentDriver Protocol）
             if self.session_id is not None:
                 self.store.end_session(self.session_id)
             await self.browser_manager.stop()
