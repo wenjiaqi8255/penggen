@@ -54,6 +54,7 @@ class AssistantApp:
         self.overlay = None
         self.platform = self.config.get('platform', 'xiaohongshu')
         self._last_diag = None
+        self._last_inject_ok = None  # tiktok 注入结果状态：None 首次 / True 成功 / False 失败中
 
     async def _handle_new_comment(self, comment: dict):
         user = comment.get('user')
@@ -196,7 +197,14 @@ class AssistantApp:
                     else:
                         self._last_diag = None
                         if not health.get("active"):
-                            await self.listener.inject_script()
+                            success = await self.listener.inject_script()
+                            if success:
+                                if not self._last_inject_ok:
+                                    self.logger.info("✅ TikTok 监听脚本注入成功。")
+                                self._last_inject_ok = True
+                            else:
+                                self._last_inject_ok = False
+                                self.logger.debug("TikTok 注入未成功（选择器未命中或页面加载中），稍后重试。")
                 else:
                     is_active = await self.listener.is_active()
                     if not is_active:

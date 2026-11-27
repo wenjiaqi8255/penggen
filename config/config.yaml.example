@@ -19,6 +19,7 @@ live:
 #   send_mode: suggest   # tiktok 批次只实现 suggest（AI 填入、人工发送）
 # 注意：公屏热指令 [status]/[prompt]/[reset] 在 TikTok 上内容对观众可见——
 # 文档与 README 需标注；本地化控制留后续批次
+# 注意：共享段 ai.max_tokens 定为 100；TikTok 使用时需改为 150 或删除该行以用平台默认
 
 # 浏览器接入方式
 browser:
