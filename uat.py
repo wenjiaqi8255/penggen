@@ -1,6 +1,7 @@
 """Agent 验收入口。
 uv run uat.py preflight          # L2：配置/端口/TTS/选择器体检
 uv run uat.py surface            # L2：AC1 登录持久化 + AC6 overlay 渲染
+uv run uat.py calibrate          # L2：开播状态下校准选择器 + DOM 快照（spec §11 第 0 项）
 uv run uat.py replay             # L1：回放全链路断言
 uv run uat.py live-watch         # L3：真实开播后的日志分析
 """
@@ -391,6 +392,75 @@ def cmd_surface(args):
     sys.exit(1 if failed else 0)
 
 
+def cmd_calibrate(args):
+    """L2 calibrate：开播状态下校准 TikTok 选择器（spec §11 第 0 项）。
+
+    操作者在真实直播间开着时运行：逐个校验 config/selectors/{platform}.yaml
+    的选择器是否命中当前 DOM，命中项打印 outerHTML 前 200 字符，最后把整页
+    DOM 快照落盘到 logs/{platform}_dom_<ts>.html，供选择器修订。
+    全程只读：不开播、不发评论、不输入任何内容。
+    """
+    from playwright.async_api import async_playwright
+    loader = ConfigLoader()
+    platform = loader.platform
+    browser_cfg = load_config().get("browser", {}) or {}
+    profile = os.path.expanduser(
+        browser_cfg.get("chrome_profile", "~/.penggen/chrome-profile"))
+    # tiktok.yaml 的值可能是回退列表；Playwright locator 只收字符串
+    # （实测列表值报 "selector: expected string, got object"），列表按 CSS
+    # 引擎的逗号并集语义拼接——任一分支命中即算命中，空值跳过不判死
+    sels = {}
+    for name, sel in (loader.selectors or {}).items():
+        if isinstance(sel, list):
+            sel = ",".join(s for s in sel if s)
+        if sel:
+            sels[name] = sel
+    if not loader.live_url:
+        sys.exit("live url 未配置（live.{platform}.url 或 live.url）")
+    if not sels:
+        sys.exit(f"selectors 未配置（config/selectors/{platform}.yaml "
+                 f"或 config selectors 段）")
+
+    async def run(pw):
+        ctx = await pw.chromium.launch_persistent_context(profile, headless=False)
+        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+        try:
+            await page.goto(loader.live_url, wait_until="domcontentloaded")
+            print(f"已打开 {loader.live_url}。请确认处于开播状态后在此按回车继续…")
+            await asyncio.to_thread(input)
+            for name, sel in sels.items():
+                try:
+                    n = await page.locator(sel).count()
+                    if n:
+                        html = await page.locator(sel).first.evaluate(
+                            "el => el.outerHTML")
+                        check(f"selector {name}", True, f"命中 {n} 处 | {html[:200]}")
+                    else:
+                        check(f"selector {name}", False, "未命中")
+                except Exception as e:
+                    check(f"selector {name}", False, str(e)[:120])
+            os.makedirs("logs", exist_ok=True)
+            snap = f"logs/{platform}_dom_{int(time.time())}.html"
+            with open(snap, "w", encoding="utf-8") as f:
+                f.write(await page.content())
+            print(f"DOM 快照: {snap}")
+        finally:
+            await ctx.close()
+
+    async def run_all():
+        async with async_playwright() as pw:
+            await run(pw)
+
+    try:
+        asyncio.run(run_all())
+    except Exception as e:
+        check("calibrate 运行", False, str(e))
+
+    failed = [r for r in RESULTS if r[1] is False]
+    print(f"\nL2 calibrate: {len(RESULTS) - len(failed)} 通过 / {len(failed)} 失败")
+    sys.exit(1 if failed else 0)
+
+
 def main():
     parser = argparse.ArgumentParser(description="捧哏 Agent 验收工具")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -403,9 +473,11 @@ def main():
     p2.add_argument("--seed-returning", action="store_true", help="AC5：预置历史场次")
     sub.add_parser("live-watch", help="L3 日志分析")
     p4 = sub.add_parser("surface", help="L2 surface：AC1 登录持久化 + AC6 overlay 渲染")
+    sub.add_parser("calibrate", help="L2 calibrate：开播状态下校准选择器 + DOM 快照")
     args = parser.parse_args()
     {"preflight": cmd_preflight, "replay": cmd_replay,
-     "live-watch": cmd_live_watch, "surface": cmd_surface}[args.cmd](args)
+     "live-watch": cmd_live_watch, "surface": cmd_surface,
+     "calibrate": cmd_calibrate}[args.cmd](args)
 
 
 if __name__ == "__main__":
