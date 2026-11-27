@@ -399,6 +399,9 @@ def cmd_calibrate(args):
     的选择器是否命中当前 DOM，命中项打印 outerHTML 前 200 字符，最后把整页
     DOM 快照落盘到 logs/{platform}_dom_<ts>.html，供选择器修订。
     全程只读：不开播、不发评论、不输入任何内容。
+    browser.mode=attach 且调试端口已开时，连接真实 Chrome 校准（TikTok 反爬
+    会拦自动化浏览器，登录与校准都应在 attach 的真实 Chrome 里做）；否则回落
+    persistent 自开浏览器。
     """
     from playwright.async_api import async_playwright
     loader = ConfigLoader()
@@ -406,6 +409,7 @@ def cmd_calibrate(args):
     browser_cfg = load_config().get("browser", {}) or {}
     profile = os.path.expanduser(
         browser_cfg.get("chrome_profile", "~/.penggen/chrome-profile"))
+    cdp_port = int(browser_cfg.get("cdp_port", 9222))
     # tiktok.yaml 的值可能是回退列表；Playwright locator 只收字符串
     # （实测列表值报 "selector: expected string, got object"），列表按 CSS
     # 引擎的逗号并集语义拼接——任一分支命中即算命中，空值跳过不判死
@@ -420,10 +424,23 @@ def cmd_calibrate(args):
     if not sels:
         sys.exit(f"selectors 未配置（config/selectors/{platform}.yaml "
                  f"或 config selectors 段）")
+    attach = browser_cfg.get("mode") == "attach" and port_open(cdp_port)
 
     async def run(pw):
-        ctx = await pw.chromium.launch_persistent_context(profile, headless=False)
-        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+        browser = None
+        if attach:
+            browser = await pw.chromium.connect_over_cdp(
+                f"http://127.0.0.1:{cdp_port}")
+            ctx = browser.contexts[0]
+            page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+            print("（attach 模式：连接真实 Chrome，结束后不关闭浏览器）")
+        else:
+            ctx = await pw.chromium.launch_persistent_context(
+                profile, headless=False)
+            page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+            if browser_cfg.get("mode") == "attach":
+                print("⚠️ browser.mode=attach 但调试端口未开——已回落自开浏览器。"
+                      "TikTok 登录请先 `uv run launch.py` 拉起真实 Chrome 再跑。")
         try:
             await page.goto(loader.live_url, wait_until="domcontentloaded")
             print(f"已打开 {loader.live_url}。请确认处于开播状态后在此按回车继续…")
@@ -445,7 +462,10 @@ def cmd_calibrate(args):
                 f.write(await page.content())
             print(f"DOM 快照: {snap}")
         finally:
-            await ctx.close()
+            if browser:
+                await browser.close()  # connect_over_cdp 的 close 只断开连接
+            else:
+                await ctx.close()
 
     async def run_all():
         async with async_playwright() as pw:
