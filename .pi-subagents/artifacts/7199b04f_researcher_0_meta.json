@@ -1,0 +1,145 @@
+{
+  "runId": "7199b04f",
+  "agent": "researcher",
+  "task": "技术依赖核实任务。背景：/Users/wenjiaqi/Downloads/penggen/docs/superpowers/plans/2026-09-04-live-workbench.md 是一份实施计划（可读取了解上下文），其中包含若干技术声明需要逐条核实。请用 web 搜索+官方文档验证以下 10 项声明，每项给出：结论（✅证实 / ❌证伪 / ⚠️部分成立）+ 权威来源URL + 对计划的影响 + 修正建议：\n\n1. Playwright Python: `launch_persistent_context(user_data_dir, headless=False)` 直接返回 BrowserContext（而非 Browser），且该 context 有 `.pages` 属性；关闭该 context 即关闭浏览器\n2. Playwright Python: `chromium.connect_over_cdp(\"http://127.0.0.1:9222\")` 返回 Browser；`browser.contexts` 包含既有 context；对 CDP 连接的 browser 调 `close()` 只是断开连接、不会杀掉 Chrome 进程\n3. Chrome 136+ 版本禁止在默认 user-data-dir 上使用 --remote-debugging-port，必须配独立 --user-data-dir 才能开调试端口\n4. macOS 上 `open -na \"Google Chrome\" --args --remote-debugging-port=9222 --user-data-dir=... <URL>` 能正确把参数传给 Chrome\n5. edge-tts（PyPI）当前是否仍然可用（微软是否在 2024-2026 间封锁过非官方调用？现在维护状态如何？），音色名 `zh-CN-XiaoxiaoNeural` 是否有效\n6. aiohttp: `web.AppRunner` + `web.TCPSite` 可以在已运行的 asyncio 事件循环内启动服务；`aiohttp.test_utils.TestClient/TestServer` 不需要 pytest-aiohttp 插件即可在 pytest-asyncio 下使用\n7. pytest-asyncio: pyproject 中 `[tool.pytest.ini_options]` 下 `asyncio_mode = \"auto\"` 是正确配置键；同处 `pythonpath = [\".\"]` 也是合法键（pytest 原生支持）\n8. Windows: `powershell -c (New-Object Media.SoundPlayer \"file.mp3\").PlaySync()` 只支持 WAV 不支持 MP3 —— 如果是，计划里 Windows 播放 fallback 有 bug\n9. Python 3.11/3.12 中 `asyncio.get_event_loop().run_in_executor(None, input)` 是否已弃用/有警告，是否应改用 `asyncio.to_thread(input)`\n10. SQLite 的 `INSERT ... ON CONFLICT DO UPDATE` 语法要求的最低 SQLite 版本，Python 3.11 自带的 sqlite3 版本是否满足\n\n输出格式：按 1-10 逐项列出（结论/来源/影响/建议），最后一段「计划必须修改的点」汇总。总长度控制在 120 行以内。\n\n---\nUpdate progress at: /Users/wenjiaqi/Downloads/penggen/.pi-subagents/artifacts/progress/7199b04f/progress.md\n\n---\n**Output:**\nWrite your findings to exactly this path: /Users/wenjiaqi/Downloads/penggen/.pi-subagents/artifacts/outputs/7199b04f/parallel-0/0-researcher/research.md\nThis path is authoritative for this run.\nIgnore any other output filename or output path mentioned elsewhere, including output destinations in the base agent prompt, system prompt, or task instructions.",
+  "exitCode": 0,
+  "usage": {
+    "input": 112979,
+    "output": 17888,
+    "cacheRead": 488320,
+    "cacheWrite": 0,
+    "cost": 0.020270225,
+    "turns": 15
+  },
+  "model": "zai-coding-cn/glm-5.3-flash:medium",
+  "attemptedModels": [
+    "zai-coding-cn/glm-5.3-flash:medium"
+  ],
+  "modelAttempts": [
+    {
+      "model": "zai-coding-cn/glm-5.3-flash:medium",
+      "success": true,
+      "exitCode": 0,
+      "usage": {
+        "input": 112979,
+        "output": 17888,
+        "cacheRead": 488320,
+        "cacheWrite": 0,
+        "cost": 0.020270225,
+        "turns": 15
+      }
+    }
+  ],
+  "durationMs": 887761,
+  "toolCount": 38,
+  "launchContractDigest": "7b7f148f447ea5aa34517533ed43a510562dca4cae9c4d1aaf24ed79bcc1c1e4",
+  "launchResolvedExtensions": {
+    "version": 1,
+    "source": "launch-resolved",
+    "disableAmbientExtensions": false,
+    "runtime": [
+      "sha256:849c673eaeab1035"
+    ],
+    "configured": [],
+    "effective": [
+      "sha256:849c673eaeab1035"
+    ],
+    "omitted": {
+      "runtime": 0,
+      "configured": 0,
+      "effective": 0
+    }
+  },
+  "acceptance": {
+    "status": "attested",
+    "evidenceStatus": "attested",
+    "explicit": false,
+    "effectiveAcceptance": {
+      "level": "attested",
+      "explicit": false,
+      "inferredReason": [
+        "read-only/reviewer-style agent"
+      ],
+      "criteria": [
+        {
+          "id": "criterion-1",
+          "must": "Return concrete findings with file paths and severity when applicable",
+          "evidence": [
+            "review-findings",
+            "residual-risks"
+          ],
+          "severity": "required"
+        }
+      ],
+      "evidence": [
+        "review-findings",
+        "residual-risks"
+      ],
+      "verify": [],
+      "stopRules": []
+    },
+    "inferredReason": [
+      "read-only/reviewer-style agent"
+    ],
+    "criteria": [
+      {
+        "id": "criterion-1",
+        "must": "Return concrete findings with file paths and severity when applicable",
+        "evidence": [
+          "review-findings",
+          "residual-risks"
+        ],
+        "severity": "required"
+      }
+    ],
+    "runtimeChecks": [],
+    "verifyRuns": [],
+    "childReport": {
+      "criteriaSatisfied": [
+        {
+          "id": "criterion-1",
+          "status": "satisfied",
+          "evidence": "research.md 含 10 项逐条结论（8 证实/1 部分成立/1 证实且确认计划 bug），每项含结论+官方来源 URL+计划影响+修正建议；末尾汇总 6 条'计划必须修改的点'，含 2 个高严重度发现（Task 8 Windows MP3 播放 bug、Task 6 TestClient 未启动 bug）"
+        }
+      ],
+      "changedFiles": [
+        ".pi-subagents/artifacts/outputs/7199b04f/parallel-0/0-researcher/research.md",
+        ".pi-subagents/artifacts/progress/7199b04f/progress.md"
+      ],
+      "testsAddedOrUpdated": [],
+      "commandsRun": [
+        {
+          "command": "web_search + fetch_content 约 20 次检索（playwright.dev / developer.chrome.com / pypi.org / github / docs.aiohttp.org / pytest 文档 / learn.microsoft.com / docs.python.org / sqlite.org）",
+          "result": "passed",
+          "summary": "10/10 项声明均以官方一手文档核实；部分搜索 provider 无 key/限流，改用直连官方页面抓取完成"
+        }
+      ],
+      "validationOutput": [
+        "关键反例证据：learn.microsoft.com SoundPlayer 明文 'cannot play .mp3'；aiohttp test_utils 源码 make_url 的 assert self._root is not None（Task 6 测试必挂）；playwright.dev 'Returns the persistent browser context instance'"
+      ],
+      "residualRisks": [
+        "edge-tts 大陆网络可用性需 L3 真场彩排实测",
+        "open -na --args 传参未实机验证 Chrome 136+（man 语义支持，低风险）"
+      ],
+      "noStagedFiles": true,
+      "diffSummary": "仅新增研究报告与进度文件，未改动计划源文件",
+      "reviewFindings": [
+        "blocker: docs/superpowers/plans/2026-09-04-live-workbench.md Task 8 - Windows fallback Media.SoundPlayer 不支持 MP3，edge-tts 输出即 MP3，Windows 上 TTS 永远无声",
+        "blocker: 同计划 Task 6 测试代码 - TestClient 未 start_server/未 async-with 即 get()，make_url 断言失败，测试必挂",
+        "minor: Task 0 get_event_loop 在 3.14 起无 current loop 抛 RuntimeError，建议改 asyncio.to_thread(input)",
+        "minor: Task 10 --user-data-dir 路径未加 shell 引号，含空格路径断裂",
+        "minor: pytest-asyncio 在 Task 6 才安装，早于其的 async 测试需提前安装"
+      ],
+      "manualNotes": "搜索环境部分 provider 不可用（openai 未登录、exa 429、brave 无 key），全部结论改为直接抓取官方文档页面得出，均为一手来源。"
+    }
+  },
+  "effects": {
+    "fileMutation": {
+      "status": "not-applicable",
+      "expected": false,
+      "attempted": true
+    }
+  },
+  "transcriptPath": "/Users/wenjiaqi/Downloads/penggen/.pi-subagents/artifacts/7199b04f_researcher_0_transcript.jsonl",
+  "timestamp": 1788488107282
+}
